@@ -1,9 +1,9 @@
-# Servidor de Orbit Hop en Cloudflare Workers + D1 (DEC-052).
+# Servidor de Slice Stack en Cloudflare Workers + D1 (DEC-052).
 # Lo publica GitHub Actions (.github/workflows/pages.yml, trabajo "worker") con el secreto
 # CLOUDFLARE_API_TOKEN del repo. Acá no va ningún secreto:
 #   BOT_TOKEN y STATS_TOKEN salen de los secretos del repo de GitHub (los carga Ignacio);
 #   TOKEN_SECRET y DAILY_SECRET los genera el workflow la primera vez y quedan en Cloudflare.
-name = "orbit-hop-api"
+name = "slice-stack-api"
 main = "src/server/worker.ts"
 compatibility_date = "2026-10-01"
 workers_dev = true
@@ -17,7 +17,7 @@ EVENTS_ENABLED = "true"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "orbit-hop"
+database_name = "slice-stack"
 # El workflow busca la base por nombre (o la crea) y pone acá su id antes de publicar.
 database_id = "__D1_ID__"
 migrations_dir = "migrations"

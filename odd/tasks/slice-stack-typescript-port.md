@@ -15,10 +15,12 @@ Branch: `feat/typescript-port` (new local repo `slice-stack-repo`, no remote yet
 
 - T1 [S1,S2,S2b,S5] rules: config, sim, validator, bot, golden, tests — inline — done (14 tests pass)
 - T2 [S1,S2,S3] client: render, main, HUD, cues, tutorial, page — inline — done (browser: menu, tutorial, run, result, selftest PASS)
-- T3 [S3,S5] server: worker, boards, bot alerts, stats, migrations, tests — inline — pending
-- T4 [S3,S6] build, workflow, README, share images; browser check — inline — pending
+- T3 [S3,S5] server: worker, boards, bot alerts, stats, migrations, tests — inline — done (70 tests pass, typecheck clean)
+- T4 [S3,S6] build, workflow, README, share images; browser check — inline — done (game.js 35 KB; nothing published)
 
 ## Log
 
 - L1 (2026-12-17, Ignacio): "Joya si reescribilo pero para quen o este en Godot y mantengmaos los mismos feaures que  tiene el orbit"
 - L2: Godot constants recovered by decompressing the `.gdc` scripts in `SS_Web/index.pck` (zstd) and reading their constant tables; exported values matched by declaration order (420 base width deduplicated with start speed 420).
+- L3: Build is 41 KB (game.js + index.html) against 38 MB of Godot wasm. Browser check on a 375×812 viewport: menu, ghost tutorial, practice run, cut debris, result screen and selftest PASS; no console errors. Daily, boards, alerts and share were checked by the server tests only, not against a real Telegram/Worker.
+- L4: Next step needs Ignacio: GitHub repo, BotFather Mini App short name `slicestack`, D1 + Worker deploy (S6).

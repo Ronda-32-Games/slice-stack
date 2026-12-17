@@ -1,9 +1,21 @@
-# Orbit Hop
+# Slice Stack
 
-Segundo juego de Ronda 32. TypeScript web, canvas, sin motor. Mini App de Telegram que sale de @ronda32games_bot.
+Tercer juego de Ronda 32. TypeScript web, canvas, sin motor (DEC-059), con el mismo molde que Orbit Hop. Mini App de Telegram que sale de @ronda32games_bot.
 
-- Juego: `https://ronda-32-games.github.io/orbit-hop/` (cuando se publique)
-- Reglas: GDD v0.2 (cierre del prototipo, 01/11/2026). Parámetros en `src/rules/config.json`.
+- Juego: `https://ronda-32-games.github.io/slice-stack/` (cuando se publique)
+- Reglas: las del build de Godot (`SS_Web`), leídas de sus scripts. Parámetros en `src/rules/config.json`.
+
+## Cómo se juega
+
+Un bloque va y viene arriba de la torre. Un toque lo suelta. Lo que sobresale se corta y cae; el bloque que sigue sale con el ancho que quedó. Si no apoya nada, se cae y termina la partida. Puntaje = pisos apilados.
+
+- Perfecto (a 10 px o menos): no se corta nada. Desde el 3.er perfecto seguido, cada perfecto agranda el bloque 14 px (nunca más que la base de 420 px).
+- La velocidad sube 11 px/s por piso: de 420 a 950 px/s. Un piso dorado cada 10.
+- La semilla cambia los colores, el lado del primer bloque y ±8 % de velocidad por piso: cada Daily es otra torre. En Godot no había semilla.
+- Ranking: pisos; desempatan los perfectos; después, quién llegó primero.
+- Una partida dura como mucho 60 minutos (así el servidor puede rehacerla siempre).
+
+Del build de Godot quedaron afuera las monedas, el revivir con anuncio, el doble de monedas con anuncio y los anuncios entre partidas: Orbit Hop no los tiene y revivir haría injusto el Daily. La monetización sigue el plan de Telegram Stars.
 
 ## Cómo está armado
 
@@ -15,9 +27,7 @@ test/         pruebas (node:test)
 tools/        build, bot de pruebas y partidas de referencia
 ```
 
-**La regla de oro:** una partida es `(semilla, ticks de los toques)`. El juego corre a pasos fijos de 1/60 s; cada toque se anota con el número de tick. El servidor rehace la partida con el mismo `src/rules` y solo acepta el puntaje si da igual.
-
-Para que dé igual en Android (V8), iPhone (JavaScriptCore) y el servidor (V8), `src/rules` no usa `Math.sin`, `Math.cos`, `Math.atan2` ni nada que cambie entre motores: usa `src/rules/dmath.ts`. Una prueba lo revisa.
+**La regla de oro:** una partida es `(semilla, ticks de los toques)`. El juego corre a pasos fijos de 1/60 s; cada toque se anota con el número de tick. El servidor rehace la partida con el mismo `src/rules` y solo acepta el puntaje si da igual. `src/rules` solo usa sumas, restas, multiplicaciones y divisiones, que dan igual en Android, iPhone y el servidor; una prueba revisa que no use `Math.sin` y compañía.
 
 ## Comandos
 
@@ -25,7 +35,7 @@ Para que dé igual en Android (V8), iPhone (JavaScriptCore) y el servidor (V8), 
 npm install
 npm test            # reglas, validador, trampas y servidor
 npm run typecheck
-npm run dev         # http://localhost:8032
+npm run dev         # http://localhost:8033
 npm run build       # dist/ para GitHub Pages
 npm run golden      # regenerar partidas de referencia (solo si cambian las reglas)
 ```
@@ -34,52 +44,41 @@ npm run golden      # regenerar partidas de referencia (solo si cambian las regl
 
 | En la dirección | Desde Telegram | Qué hace |
 | --- | --- | --- |
-| `?test` | `startapp=test` | panel ms (fps, tick, toques, huella) |
-| `?seed=32` | `startapp=test_seed32` | grilla fija, sin récord |
-| `?round=5` | `startapp=test_round5` | partida de 5 s, sin récord |
+| `?test` | `startapp=test` | panel ms (fps, tick, toques, velocidad, ancho, huella) |
+| `?seed=32` | `startapp=test_seed32` | torre fija, sin récord |
+| `?tutorial` | `startapp=tutorial` | muestra el tutorial aunque ya se haya visto |
 | `?selftest` | `startapp=selftest` | rehace 6 partidas de referencia en el motor del teléfono y dice PASS o FAIL |
-
-El `selftest` es la prueba que importa en iPhone: si da FAIL, las reglas no son deterministas en ese motor y el Daily no se puede validar ahí.
 
 ## Servidor (Daily y tracking)
 
-Cloudflare Worker + D1 (`src/server`, `migrations/`). Todo pedido del juego lleva el initData de Telegram.
+Cloudflare Worker `slice-stack-api` + D1 `slice-stack` (`src/server`, `migrations/`). Mismas rutas que Orbit Hop:
 
 | Ruta | Qué hace |
 | --- | --- |
 | `GET /api/health` | ¿está vivo? |
-| `POST /api/session` | al abrir: guarda al jugador, cuenta el día activo (con el `start_param` del link) y devuelve los intentos del Daily |
+| `POST /api/session` | al abrir: guarda al jugador, cuenta el día activo y devuelve los intentos del Daily |
 | `POST /api/start` | gasta un intento del Daily (3 por día, DEC-052) y da semilla + token |
-| `POST /api/finish` | rehace la partida, la cierra (token de un solo uso) y guarda el mejor del día |
+| `POST /api/finish` | rehace la partida, la cierra (token de un solo uso, vence a los 70 min) y guarda el mejor del día |
 | `POST /api/practice` | cada Practice terminada: el servidor la rehace y la guarda (marca `clean`) |
 | `POST /api/event` | lo que avisa el juego cada 60 s: segundos visibles, Practice empezadas, pausas |
-| `POST /api/boards` | rankings del Daily de hoy: Friends (amigos por tarjeta + compañeros de grupo) y World (50 primeros) |
-| `POST /api/share` | arma la tarjeta del desafío con `savePreparedInlineMessage`; el juego la manda con `shareMessage` |
-| `POST /api/alerts` | `{ on }` prende o apaga el aviso "te pasaron"; `{ canWrite: true }` anota que el jugador dio permiso al bot |
-| `POST /api/me/delete` | borra todo lo de quien pide (el juego ya no tiene botón: el pedido llega al bot o al mail y se borra a mano) |
+| `POST /api/boards` | rankings del Daily de hoy: Friends y World (50 primeros) |
+| `POST /api/share` | arma la tarjeta del desafío con `savePreparedInlineMessage` |
+| `POST /api/alerts` | prende o apaga el aviso "te pasaron" y anota el permiso del bot |
+| `POST /api/me/delete` | borra todo lo de quien pide |
 | `GET /api/stats/<informe>.csv\|.json` | informes sin nombres, con `Authorization: Bearer STATS_TOKEN` |
 
-Informes: `overview`, `retention` (día 1 y 7), `funnel`, `planets` (hasta dónde llegan), `design` (perfectos, saltos, fallos por pared y asteroide, power-ups, racha, llegada al 32), `sources` (de qué link entran), `runs`, `players`. Tablero: `stats.html` en Pages (pide el STATS_TOKEN una vez). Privacidad: `privacy.html`.
-
-El tracking corre solo dentro de Telegram y fuera del modo de prueba. Plazos (DEC-064): partidas 30 días, el resto 12 meses, todo tras 12 meses sin entrar; lo borra el cron diario del Worker.
-
-### Publicación
-
-Un push a `main` prueba todo y publica el juego en Pages. Si el repo tiene el secreto `CLOUDFLARE_API_TOKEN`, también publica el Worker: busca o crea la base D1 `orbit-hop`, aplica las migraciones, despliega y carga los secretos. `TOKEN_SECRET` y `DAILY_SECRET` los genera solo la primera vez; `BOT_TOKEN` (el de @ronda32games_bot) y `STATS_TOKEN` salen de los secretos del repo.
+Informes: `overview`, `retention`, `funnel`, `floors` (hasta qué piso llegan), `design` (perfectos, rachas, crecimientos, px cortados, duración), `sources`, `runs`, `players`. Tablero: `stats.html`. Privacidad: `privacy.html`.
 
 ## Desafío del Daily
 
-Diseño: `docs/superpowers/specs/2026-12-17-daily-challenge-design.md`.
+Igual que Orbit Hop: **Challenge friends** manda una tarjeta con foto y ▶ Play a `startapp=c_<código>`; quien la abre queda amigo; los del mismo grupo también cuentan. Cuando alguien mejora su Daily, el bot avisa a cada amigo que quedó atrás (máximo 40). Imágenes: `src/client/pages/share-card.jpg` (640×360) y `share-story.jpg` (1080×1920).
 
-- **Challenge friends** (resultado del Daily) manda una tarjeta con foto y botón ▶ Play al link directo con `startapp=c_<código>`. Si el Telegram es viejo o falla, abre `t.me/share/url` con el mismo link.
-- Quien abre la tarjeta queda amigo de quien la mandó, para siempre. Quien abre el juego desde un grupo queda anotado en ese grupo (`chat_instance`) y cuenta como amigo de los demás del grupo.
-- **Aviso "te pasaron":** cuando alguien mejora su Daily, el bot avisa a cada amigo o compañero de grupo que ya jugó hoy, que quedó atrás y que antes estaba adelante o empatado. Máximo 40 por partida; empatar no es pasar. Necesita que el jugador haya dado permiso al bot (`allows_write_to_pm` o `requestWriteAccess`).
-- Imágenes: `src/client/pages/share-card.jpg` (640×360) y `share-story.jpg` (1080×1920), hechas con un cuadro del clip `promo/orbit-hop/clips/day7-beat-my-score.mp4`. Se pueden reemplazar por otras del mismo tamaño.
+## Para publicarlo (falta, nada de esto está hecho)
+
+1. Crear el repo `Ronda-32-Games/slice-stack` en GitHub y subir esta rama; activar Pages con GitHub Actions.
+2. En BotFather, crear el Mini App de @ronda32games_bot con short name **`slicestack`** y la dirección de Pages. Si se elige otro nombre, cambiar `GAME_LINK` en `src/client/challenge.ts` y `src/server/bot.ts`.
+3. Crear la base D1 `slice-stack`, aplicar `migrations/`, publicar el Worker y cargar los secretos `BOT_TOKEN`, `TOKEN_SECRET`, `DAILY_SECRET` y `STATS_TOKEN` (como se hizo con Orbit Hop desde la PC, o con el secreto `CLOUDFLARE_API_TOKEN` en el repo para que lo haga el workflow).
 
 ## Sonido
 
-Efectos y música salen de `src/client/audio.ts`, sintetizados con Web Audio: no hay archivos de audio para bajar. Qué suena con cada evento está en `src/client/cues.ts` (con pruebas en `test/sound.test.ts`). La música (La menor, 100 BPM) suena suave en el menú, completa en la partida y se acelera en los últimos 10 s. El botón "Sound" del menú la apaga y se recuerda en el teléfono.
-
-## Assets
-
-Placeholder: formas en canvas en `src/client/render.ts`. Los de Lía reemplazan las funciones `draw*` (kit < 200 KB).
+Efectos y música sintetizados con Web Audio (`src/client/audio.ts`), sin archivos. Qué suena con cada evento está en `src/client/cues.ts`: corte, apoyo, perfecto (la nota sube con la racha), crecimiento, dorado y caída. Desde el piso 40 la música queda en la parte intensa. El botón "Sound" del menú la apaga.

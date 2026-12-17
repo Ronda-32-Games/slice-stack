@@ -1,5 +1,5 @@
 /**
- * Servidor de Orbit Hop (Cloudflare Workers + D1, DEC-052). Mismo molde que Sum 32 (TASK-063).
+ * Servidor de Slice Stack (Cloudflare Workers + D1, DEC-052). Mismo molde que Orbit Hop y Sum 32 (TASK-063).
  *
  *   GET  /api/health
  *   POST /api/session   { initData }                      → jugador + estado del Daily; cuenta el día activo
@@ -17,7 +17,8 @@
  *
  * /finish rehace la partida con src/rules (el mismo código del teléfono) y solo acepta el
  * puntaje si da igual. Además: mismo usuario de Telegram, token de un solo uso (la partida
- * queda cerrada en D1), no menos tiempo real que el de la partida, token de 30 min como mucho.
+ * queda cerrada en D1), no menos tiempo real que el de la partida, token de 70 min como mucho
+ * (una partida dura 60 min como mucho, src/rules/config.json).
  */
 import { compareResults, RULES, RULES_VERSION, type Result, validate } from '../rules/index.ts';
 import { alertRecipients, type BotCall, botCall, cardMessage, sendAlerts } from './bot.ts';
@@ -49,7 +50,7 @@ export interface Deps {
   defer?: (p: Promise<unknown>) => void;
 }
 
-export const MAX_TICKET_AGE_MS = 30 * 60 * 1000;
+export const MAX_TICKET_AGE_MS = 70 * 60 * 1000;
 /** margen por red y redondeos al chequear la duración mínima */
 export const DURATION_SLACK_MS = 1500;
 /** DEC-052: en v1 el Daily da 3 intentos gratis y ningún reintento. */
@@ -110,9 +111,9 @@ async function link(env: Env, uid: number, init: URLSearchParams, now: number) {
     env.DB.prepare(`INSERT OR IGNORE INTO friends (user_id, friend_id, since) VALUES (?1, ?2, ?3)`).bind(uid, from.id, now),
     env.DB.prepare(`INSERT OR IGNORE INTO friends (user_id, friend_id, since) VALUES (?1, ?2, ?3)`).bind(from.id, uid, now),
   ]);
-  const best = await env.DB.prepare(`SELECT planet, label FROM daily_best WHERE day = ?1 AND user_id = ?2`)
-    .bind(utcDay(now), from.id).first<{ planet: number; label: string | null }>();
-  return { name: from.name, planet: best?.planet ?? 0, label: best?.label ?? null };
+  const best = await env.DB.prepare(`SELECT floor FROM daily_best WHERE day = ?1 AND user_id = ?2`)
+    .bind(utcDay(now), from.id).first<{ floor: number }>();
+  return { name: from.name, floor: best?.floor ?? 0 };
 }
 
 async function markActive(env: Env, uid: number, now: number, source: string | null = null) {
@@ -132,33 +133,33 @@ async function bump(env: Env, uid: number, event: string, now: number, source = 
   if (eventsOn(env)) await bumpStmt(env, uid, event, now, source, n).run();
 }
 
-export interface DailyState { day: string; attemptsAllowed: number; attemptsUsed: number; attemptsLeft: number; best: { planet: number; score: number; label: string | null } | null; rank: number | null; players: number; resetsInMs: number }
+export interface DailyState { day: string; attemptsAllowed: number; attemptsUsed: number; attemptsLeft: number; best: { floor: number; perfects: number } | null; rank: number | null; players: number; resetsInMs: number }
 
 async function dailyState(env: Env, uid: number, now: number): Promise<DailyState> {
   const day = utcDay(now);
   const used = Number(await env.DB.prepare(`SELECT COUNT(*) AS n FROM runs WHERE user_id = ?1 AND day = ?2 AND mode = 'daily'`).bind(uid, day).first('n') ?? 0);
-  const best = await env.DB.prepare(`SELECT planet, score, label, at FROM daily_best WHERE day = ?1 AND user_id = ?2`).bind(day, uid).first<{ planet: number; score: number; label: string | null; at: number }>();
+  const best = await env.DB.prepare(`SELECT floor, perfects, at FROM daily_best WHERE day = ?1 AND user_id = ?2`).bind(day, uid).first<{ floor: number; perfects: number; at: number }>();
   const players = Number(await env.DB.prepare(`SELECT COUNT(*) AS n FROM daily_best WHERE day = ?1`).bind(day).first('n') ?? 0);
   let rank: number | null = null;
   if (best) {
     const ahead = Number(await env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM daily_best WHERE day = ?1 AND (planet > ?2 OR (planet = ?2 AND (score > ?3 OR (score = ?3 AND at < ?4))))`,
-    ).bind(day, best.planet, best.score, best.at).first('n') ?? 0);
+      `SELECT COUNT(*) AS n FROM daily_best WHERE day = ?1 AND (floor > ?2 OR (floor = ?2 AND (perfects > ?3 OR (perfects = ?3 AND at < ?4))))`,
+    ).bind(day, best.floor, best.perfects, best.at).first('n') ?? 0);
     rank = ahead + 1;
   }
   return {
     day, attemptsAllowed: DAILY_ATTEMPTS, attemptsUsed: used, attemptsLeft: Math.max(0, DAILY_ATTEMPTS - used),
-    best: best ? { planet: best.planet, score: best.score, label: best.label } : null, rank, players,
+    best: best ? { floor: best.floor, perfects: best.perfects } : null, rank, players,
     resetsInMs: Date.parse(`${day}T00:00:00Z`) + DAY_MS - now,
   };
 }
 
 function runColumns(r: Result) {
-  return [r.score, r.planet, r.label, r.taps, r.captures, r.perfects, r.skips, r.misses, r.missWall, r.missAst,
-    r.powerups, r.bestStreak, r.bonusS, r.got32 ? 1 : 0, Math.round((r.ticks / RULES.tickHz) * 1000)];
+  return [r.floor, r.perfects, r.taps, r.bestStreak, r.grows, r.golds, r.width, r.cutPx, r.cause,
+    Math.round((r.ticks / RULES.tickHz) * 1000)];
 }
-const RUN_SET = `score = ?3, planet = ?4, label = ?5, taps = ?6, captures = ?7, perfects = ?8, skips = ?9, misses = ?10,
-  miss_wall = ?11, miss_ast = ?12, powerups = ?13, best_streak = ?14, bonus_s = ?15, got32 = ?16, duration_ms = ?17`;
+const RUN_SET = `floor = ?3, perfects = ?4, taps = ?5, best_streak = ?6, grows = ?7, golds = ?8, width = ?9, cut_px = ?10,
+  cause = ?11, duration_ms = ?12`;
 
 // ---- rutas ----------------------------------------------------------------
 
@@ -215,8 +216,8 @@ async function finishDaily(env: Env, u: TgUser, body: Record<string, unknown>, n
     throw new HttpError(status, reason);
   };
 
-  const claim = body.claim as { score: number; planet: number; checksum?: number } | undefined;
-  if (!claim || typeof claim.score !== 'number' || typeof claim.planet !== 'number') return reject(400, 'bad_claim');
+  const claim = body.claim as { floor: number; perfects: number; checksum?: number } | undefined;
+  if (!claim || typeof claim.floor !== 'number' || typeof claim.perfects !== 'number') return reject(400, 'bad_claim');
   const out = validate({ seed: t.seed, taps: body.taps }, claim, RULES);
   if (!out.ok) return reject(422, out.reason, out.result);
   const minMs = (out.result.ticks / RULES.tickHz) * 1000 - DURATION_SLACK_MS;
@@ -224,22 +225,22 @@ async function finishDaily(env: Env, u: TgUser, body: Record<string, unknown>, n
 
   const r = out.result;
   const stmts: D1Stmt[] = [
-    env.DB.prepare(`UPDATE runs SET status = 'done', clean = 1, wall_ms = ?18, updated_at = ?19, ${RUN_SET} WHERE id = ?1 AND user_id = ?2`)
+    env.DB.prepare(`UPDATE runs SET status = 'done', clean = 1, wall_ms = ?13, updated_at = ?14, ${RUN_SET} WHERE id = ?1 AND user_id = ?2`)
       .bind(t.nonce, u.id, ...runColumns(r), now - t.iat, now),
   ];
-  const prev = await env.DB.prepare(`SELECT planet, score FROM daily_best WHERE day = ?1 AND user_id = ?2`).bind(t.day, u.id).first<{ planet: number; score: number }>();
+  const prev = await env.DB.prepare(`SELECT floor, perfects FROM daily_best WHERE day = ?1 AND user_id = ?2`).bind(t.day, u.id).first<{ floor: number; perfects: number }>();
   const improved = !prev || compareResults(r, prev) < 0;
   if (improved) {
     stmts.push(env.DB.prepare(
-      `INSERT INTO daily_best (day, user_id, planet, score, label, run_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-       ON CONFLICT(day, user_id) DO UPDATE SET planet = ?3, score = ?4, label = ?5, run_id = ?6, at = ?7`,
-    ).bind(t.day, u.id, r.planet, r.score, r.label, t.nonce, now));
+      `INSERT INTO daily_best (day, user_id, floor, perfects, run_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(day, user_id) DO UPDATE SET floor = ?3, perfects = ?4, run_id = ?5, at = ?6`,
+    ).bind(t.day, u.id, r.floor, r.perfects, t.nonce, now));
   }
   if (eventsOn(env)) stmts.push(bumpStmt(env, u.id, 'daily_finish', now));
   await env.DB.batch(stmts);
   if (improved) {
     const to = await alertRecipients(env.DB, u.id, t.day, prev, r);
-    if (to.length) later(deps, sendAlerts(env.DB, deps.bot ?? botCall(env.BOT_TOKEN), displayName(u), r.label || String(r.planet), to));
+    if (to.length) later(deps, sendAlerts(env.DB, deps.bot ?? botCall(env.BOT_TOKEN), displayName(u), r.floor, to));
   }
   const st = await dailyState(env, u.id, now);
   if (st.attemptsLeft === 0) await bump(env, u.id, 'no_attempts', now);
@@ -250,7 +251,7 @@ async function practice(env: Env, u: TgUser, body: Record<string, unknown>, now:
   const day = utcDay(now);
   const count = Number(await env.DB.prepare(`SELECT COUNT(*) AS n FROM runs WHERE user_id = ?1 AND day = ?2 AND mode = 'practice'`).bind(u.id, day).first('n') ?? 0);
   if (count >= PRACTICE_MAX_PER_DAY) return { ok: true, saved: false };
-  const claim = body.claim as { score: number; planet: number; checksum?: number } | undefined;
+  const claim = body.claim as { floor: number; perfects: number; checksum?: number } | undefined;
   const out = validate({ seed: body.seed, taps: body.taps }, claim, RULES);
   const wall = Math.max(0, Math.min(3600_000, Math.floor(Number(body.wallMs) || 0)));
   const id = crypto.randomUUID();
@@ -260,8 +261,8 @@ async function practice(env: Env, u: TgUser, body: Record<string, unknown>, now:
     const r = out.ok ? out.result : out.result!;
     stmts.push(env.DB.prepare(
       `INSERT INTO runs (id, user_id, mode, day, seed, rules, started_at, status, reason, clean, wall_ms, updated_at,
-         score, planet, label, taps, captures, perfects, skips, misses, miss_wall, miss_ast, powerups, best_streak, bonus_s, got32, duration_ms)
-       VALUES (?1, ?2, 'practice', ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`,
+         floor, perfects, taps, best_streak, grows, golds, width, cut_px, cause, duration_ms)
+       VALUES (?1, ?2, 'practice', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
     ).bind(id, u.id, ...runColumns(r), day, seed, RULES_VERSION, now - wall, out.ok ? 'done' : 'rejected',
       out.ok ? null : out.reason, out.ok ? 1 : 0, wall, now));
   } else {
@@ -325,7 +326,7 @@ async function stats(req: Request, env: Env, url: URL, path: string, now: number
   if (given.length !== env.STATS_TOKEN.length || given !== env.STATS_TOKEN) throw new HttpError(401, 'bad_token');
   const rows = await REPORTS[m[1]!]!(env, { from: url.searchParams.get('from'), to: url.searchParams.get('to'), today: utcDay(now) });
   if (m[2] === 'json') return { ok: true, rows };
-  return new Response(toCsv(rows), { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="orbit-hop-${m[1]}-${utcDay(now)}.csv"` } });
+  return new Response(toCsv(rows), { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="slice-stack-${m[1]}-${utcDay(now)}.csv"` } });
 }
 
 async function readBody(req: Request): Promise<Record<string, unknown>> {
@@ -346,15 +347,14 @@ function later(deps: Deps, p: Promise<unknown>) {
 /** Prepara la tarjeta del desafío; el juego la manda con WebApp.shareMessage(id). */
 async function share(env: Env, uid: number, now: number, deps: Deps) {
   const me = await env.DB.prepare(
-    `SELECT u.name, u.ref_code, u.share_key, u.share_id, u.share_exp, b.planet, b.label
+    `SELECT u.name, u.ref_code, u.share_key, u.share_id, u.share_exp, b.floor
      FROM users u JOIN daily_best b ON b.user_id = u.id AND b.day = ?2 WHERE u.id = ?1`,
-  ).bind(uid, utcDay(now)).first<{ name: string; ref_code: string | null; share_key: string | null; share_id: string | null; share_exp: number | null; planet: number; label: string | null }>();
+  ).bind(uid, utcDay(now)).first<{ name: string; ref_code: string | null; share_key: string | null; share_id: string | null; share_exp: number | null; floor: number }>();
   if (!me || !me.ref_code) throw new HttpError(409, 'no_daily');
-  const label = me.label || String(me.planet);
-  // Una tarjeta por día y planeta: tocar de nuevo reusa la misma y no gasta el límite del bot.
-  const key = `${utcDay(now)}:${label}`;
+  // Una tarjeta por día y piso: tocar de nuevo reusa la misma y no gasta el límite del bot.
+  const key = `${utcDay(now)}:${me.floor}`;
   if (me.share_key === key && me.share_id && (me.share_exp ?? 0) * 1000 > now + 60_000) return { ok: true, id: me.share_id };
-  const res = await (deps.bot ?? botCall(env.BOT_TOKEN))('savePreparedInlineMessage', cardMessage(uid, now, me.name, label, me.ref_code));
+  const res = await (deps.bot ?? botCall(env.BOT_TOKEN))('savePreparedInlineMessage', cardMessage(uid, now, me.name, me.floor, me.ref_code));
   const out = res.result as { id?: unknown; expiration_date?: unknown } | undefined;
   if (!res.ok || typeof out?.id !== 'string') throw new HttpError(502, 'bot');
   if (typeof out.expiration_date === 'number') {

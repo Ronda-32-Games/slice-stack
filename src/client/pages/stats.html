@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Orbit Hop · Números</title>
+<title>Slice Stack · Números</title>
 <style>
 :root { --bg:#151A2D; --card:#1D2440; --line:#2C355A; --ink:#F2EDE3; --ink2:#F2EDE3B3; --ink3:#F2EDE380; --mark:#C5F04A; }
 * { box-sizing: border-box; }
@@ -36,7 +36,7 @@ th:first-child, td:first-child { text-align:left; } th { color:var(--ink2); font
 <body>
 <main>
 <div class="top">
-  <h1>Orbit Hop · Números</h1>
+  <h1>Slice Stack · Números</h1>
   <div class="ctl" id="ranges">
     <button data-d="7">7 días</button><button data-d="30" class="on">30 días</button><button data-d="90">90 días</button>
   </div>
@@ -52,8 +52,8 @@ th:first-child, td:first-child { text-align:left; } th { color:var(--ink2); font
   <div class="chart" id="chart"><svg id="svg" role="img" aria-label="Jugadores por día"></svg><div class="tip" id="tip"></div></div>
   <h2>Por día</h2>
   <div class="wrap"><table id="days"></table></div>
-  <h2>Hasta qué planeta llegan (partidas limpias del período)</h2>
-  <div class="wrap"><table id="planets"></table></div>
+  <h2>Hasta qué piso llegan (partidas limpias del período)</h2>
+  <div class="wrap"><table id="floors"></table></div>
   <h2>Cómo juegan (promedios por partida, todo el período)</h2>
   <div class="wrap"><table id="design"></table></div>
   <h2>Retención: de los que entraron por primera vez ese día, cuántos volvieron</h2>
@@ -64,7 +64,7 @@ th:first-child, td:first-child { text-align:left; } th { color:var(--ink2); font
 </div>
 </main>
 <script>
-// Tablero de Orbit Hop. Lee /api/stats del servidor con el STATS_TOKEN, que queda guardado solo
+// Tablero de Slice Stack. Lee /api/stats del servidor con el STATS_TOKEN, que queda guardado solo
 // en este navegador. La página no lleva ningún secreto.
 const API = '__API_URL__';
 const $ = (id) => document.getElementById(id);
@@ -86,7 +86,7 @@ async function download(name, from, to) {
   if (!r.ok) { alert('No se pudo bajar: ' + r.status); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(await r.blob());
-  a.download = `orbit-hop-${name}-${to}.csv`;
+  a.download = `slice-stack-${name}-${to}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
@@ -98,10 +98,10 @@ async function load() {
   const f = iso(from), t = iso(to);
   $('msg').textContent = 'Cargando…';
   try {
-    const [ov, ret, pl, planets, design] = await Promise.all(['overview', 'retention', 'players', 'planets', 'design'].map((n) => get(n, f, t)));
+    const [ov, ret, pl, floors, design] = await Promise.all(['overview', 'retention', 'players', 'floors', 'design'].map((n) => get(n, f, t)));
     $('login').hidden = true; $('msg').textContent = ''; $('out').hidden = false;
-    render(fill(ov, from, to), ret, pl, planets, design);
-    $('dl').innerHTML = ['overview', 'retention', 'funnel', 'planets', 'design', 'sources', 'runs', 'players'].map((n) => `<a href="#" data-n="${n}">${n}.csv</a>`).join('');
+    render(fill(ov, from, to), ret, pl, floors, design);
+    $('dl').innerHTML = ['overview', 'retention', 'funnel', 'floors', 'design', 'sources', 'runs', 'players'].map((n) => `<a href="#" data-n="${n}">${n}.csv</a>`).join('');
     $('dl').onclick = (e) => { const a = e.target.closest('a[data-n]'); if (!a) return; e.preventDefault(); download(a.dataset.n, f, t); };
   } catch (e) {
     if (e.auth) { setTok(''); $('login').hidden = false; $('msg').innerHTML = '<span class="err">Token incorrecto.</span>'; }
@@ -114,22 +114,22 @@ function fill(rows, from, to) {
   const out = [];
   for (let t = Date.parse(iso(from)); t <= Date.parse(iso(to)); t += 86400000) {
     const d = iso(new Date(t));
-    out.push(by.get(d) || { day: d, players: 0, new_players: 0, practice_games: 0, daily_games: 0, games: 0, avg_planet: '', best_planet: 0, app_minutes: 0, minutes_per_player: '' });
+    out.push(by.get(d) || { day: d, players: 0, new_players: 0, practice_games: 0, daily_games: 0, games: 0, avg_floor: '', best_floor: 0, app_minutes: 0, minutes_per_player: '' });
   }
   return out;
 }
 
-function render(ov, ret, pl, planets, design) {
+function render(ov, ret, pl, floors, design) {
   const sum = (k) => ov.reduce((a, r) => a + (Number(r[k]) || 0), 0);
   const playerDays = sum('players'), minutes = sum('app_minutes');
   const uniq = pl.filter((p) => p.last_day >= ov[0].day).length;
   const rate = (k) => { let a = 0, b = 0; for (const r of ret) if (r[k] !== '') { a += Number(r[k]); b += r.players; } return b ? Math.round(1000 * a / b) / 10 + '%' : '—'; };
-  let pw = 0, pn = 0; for (const r of ov) if (r.avg_planet !== '') { pw += r.avg_planet * r.games; pn += r.games; }
+  let pw = 0, pn = 0; for (const r of ov) if (r.avg_floor !== '') { pw += r.avg_floor * r.games; pn += r.games; }
   const today = ov[ov.length - 1];
   $('tiles').innerHTML = [
     ['Jugadores', fmt(uniq), `distintos en ${days} días · hoy ${fmt(today.players)}`],
     ['Partidas', fmt(sum('games')), `${fmt(sum('practice_games'))} Practice · ${fmt(sum('daily_games'))} Daily`],
-    ['Planeta promedio', pn ? (Math.round(10 * pw / pn) / 10).toLocaleString('es-AR') : '—', `mejor: ${fmt(Math.max(0, ...ov.map((r) => r.best_planet || 0)))}`],
+    ['Piso promedio', pn ? (Math.round(10 * pw / pn) / 10).toLocaleString('es-AR') : '—', `mejor: ${fmt(Math.max(0, ...ov.map((r) => r.best_floor || 0)))}`],
     ['Minutos por jugador', playerDays ? (Math.round(10 * minutes / playerDays) / 10).toLocaleString('es-AR') : '—', `por día jugado · ${fmt(Math.round(minutes))} min en total`],
     ['Vuelven al día 1', rate('d1_players'), 'promedio de los días con dato'],
     ['Vuelven al día 7', rate('d7_players'), 'promedio de los días con dato'],
@@ -161,13 +161,13 @@ function render(ov, ret, pl, planets, design) {
   };
   svg.onmouseleave = () => { $('tip').style.display = 'none'; };
 
-  $('days').innerHTML = '<tr><th>Día</th><th>Jugadores</th><th>Nuevos</th><th>Partidas</th><th>Practice</th><th>Daily</th><th>Planeta prom.</th><th>Mejor</th><th>Min. por jugador</th></tr>' +
-    ov.slice().reverse().map((r) => `<tr><td>${r.day}</td><td>${fmt(r.players)}</td><td>${fmt(r.new_players)}</td><td>${fmt(r.games)}</td><td>${fmt(r.practice_games)}</td><td>${fmt(r.daily_games)}</td><td>${fmt(r.avg_planet)}</td><td>${fmt(r.best_planet || '')}</td><td>${fmt(r.minutes_per_player)}</td></tr>`).join('');
+  $('days').innerHTML = '<tr><th>Día</th><th>Jugadores</th><th>Nuevos</th><th>Partidas</th><th>Practice</th><th>Daily</th><th>Piso prom.</th><th>Mejor</th><th>Min. por jugador</th></tr>' +
+    ov.slice().reverse().map((r) => `<tr><td>${r.day}</td><td>${fmt(r.players)}</td><td>${fmt(r.new_players)}</td><td>${fmt(r.games)}</td><td>${fmt(r.practice_games)}</td><td>${fmt(r.daily_games)}</td><td>${fmt(r.avg_floor)}</td><td>${fmt(r.best_floor || '')}</td><td>${fmt(r.minutes_per_player)}</td></tr>`).join('');
 
-  const pmax = Math.max(1, ...planets.map((p) => p.pct || 0));
-  $('planets').innerHTML = '<tr><th>Modo</th><th>Planetas</th><th>Partidas</th><th>%</th><th></th><th>Terminó en camino B</th></tr>' +
-    (planets.length ? planets.map((p) => `<tr><td>${p.mode}</td><td>${p.planets}</td><td>${fmt(p.games)}</td><td>${p.pct}%</td><td style="text-align:left;min-width:120px"><span class="bar" style="width:${Math.round(100 * p.pct / pmax)}px"></span></td><td>${fmt(p.ended_on_b)}</td></tr>`).join('')
-      : '<tr><td colspan="6">Todavía no hay partidas.</td></tr>');
+  const pmax = Math.max(1, ...floors.map((p) => p.pct || 0));
+  $('floors').innerHTML = '<tr><th>Modo</th><th>Pisos</th><th>Partidas</th><th>%</th><th></th></tr>' +
+    (floors.length ? floors.map((p) => `<tr><td>${p.mode}</td><td>${p.floors}</td><td>${fmt(p.games)}</td><td>${p.pct}%</td><td style="text-align:left;min-width:120px"><span class="bar" style="width:${Math.round(100 * p.pct / pmax)}px"></span></td></tr>`).join('')
+      : '<tr><td colspan="5">Todavía no hay partidas.</td></tr>');
 
   // Promedio ponderado del período por modo.
   const agg = {};
@@ -176,7 +176,7 @@ function render(ov, ret, pl, planets, design) {
     for (const k of Object.keys(r)) if (k !== 'day' && k !== 'mode' && k !== 'games' && r[k] !== '') a[k] = (a[k] || 0) + Number(r[k]) * r.games;
     a.games += r.games;
   }
-  const cols = [['avg_planet', 'Planeta'], ['avg_score', 'Puntaje'], ['avg_taps', 'Toques'], ['perfect_pct', '% perfectos'], ['skip_pct', '% salteando'], ['avg_miss_wall', 'Fallos pared'], ['avg_miss_asteroid', 'Fallos asteroide'], ['avg_powerups', 'Power-ups'], ['avg_best_streak', 'Mejor racha'], ['avg_bonus_s', 's extra'], ['got32_pct', '% llega al 32'], ['avg_round_s', 'Duración s']];
+  const cols = [['avg_floor', 'Pisos'], ['avg_taps', 'Toques'], ['perfect_pct', '% perfectos'], ['avg_best_streak', 'Mejor racha'], ['avg_grows', 'Crecimientos'], ['avg_golds', 'Dorados'], ['avg_last_width', 'Ancho final'], ['avg_cut_px_per_drop', 'px cortados por toque'], ['timed_out_pct', '% llega a 60 min'], ['avg_run_s', 'Duración s']];
   const rowsD = Object.values(agg);
   $('design').innerHTML = '<tr><th>Modo</th><th>Partidas</th>' + cols.map((c) => `<th>${c[1]}</th>`).join('') + '</tr>' +
     (rowsD.length ? rowsD.map((a) => `<tr><td>${a.mode}</td><td>${fmt(a.games)}</td>` + cols.map((c) => `<td>${a[c[0]] == null ? '—' : (Math.round(10 * a[c[0]] / a.games) / 10).toLocaleString('es-AR')}</td>`).join('') + '</tr>').join('')

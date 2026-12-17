@@ -1,8 +1,8 @@
 {
-  "name": "orbit-hop",
+  "name": "slice-stack",
   "version": "0.1.0",
   "private": true,
-  "description": "Orbit Hop — Ronda 32. Reglas compartidas teléfono/servidor, cliente canvas y validador.",
+  "description": "Slice Stack — Ronda 32. Reglas compartidas teléfono/servidor, cliente canvas y validador.",
   "type": "module",
   "scripts": {
     "dev": "node tools/build.mjs --serve",

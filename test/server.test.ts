@@ -41,11 +41,11 @@ function mk(env: Env) {
   const playDaily = async (uid = 10, now = T0, rngSeed = 9) => {
     const s = await call('/api/start', { mode: 'daily' }, now, uid);
     assert.equal(s.status, 200, JSON.stringify(s.data));
-    const taps = playBot(s.data.seed, { skill: 0.7, greed: 0.2, panic: 0, rngSeed });
+    const taps = playBot(s.data.seed, { skill: 0.7, panic: 0, rngSeed });
     const r = replay({ seed: s.data.seed, taps });
     assert.ok(r.ok);
     const end = now + (r.result.ticks / 60) * 1000 + 800;
-    const f = await call('/api/finish', { token: s.data.token, taps, claim: { score: r.result.score, planet: r.result.planet, checksum: r.result.checksum } }, end, uid);
+    const f = await call('/api/finish', { token: s.data.token, taps, claim: { floor: r.result.floor, perfects: r.result.perfects, checksum: r.result.checksum } }, end, uid);
     return { s, f, r, taps, end };
   };
   return { call, get, playDaily };
@@ -64,21 +64,23 @@ test('partida completa aceptada, guardada y con ranking', async () => {
   const env = makeEnv(), { playDaily } = mk(env);
   const { f, r } = await playDaily();
   assert.equal(f.status, 200, JSON.stringify(f.data));
-  assert.equal(f.data.result.score, r.result.score);
+  assert.equal(f.data.result.floor, r.result.floor);
   assert.equal(f.data.checksumMatch, true);
   assert.equal(f.data.daily.rank, 1);
   assert.equal(f.data.daily.attemptsLeft, DAILY_ATTEMPTS - 1);
   const row = env.DB.raw.prepare(`SELECT * FROM runs`).get() as any;
   assert.equal(row.status, 'done');
   assert.equal(row.clean, 1);
-  assert.equal(row.planet, r.result.planet);
-  assert.equal(row.skips, r.result.skips);
+  assert.equal(row.floor, r.result.floor);
+  assert.equal(row.perfects, r.result.perfects);
+  assert.equal(row.grows, r.result.grows);
+  assert.equal(row.cause, 'miss');
 });
 
 test('token de un solo uso', async () => {
   const env = makeEnv(), { call, playDaily } = mk(env);
   const { s, taps, r, end } = await playDaily();
-  const again = await call('/api/finish', { token: s.data.token, taps, claim: { score: r.result.score, planet: r.result.planet } }, end + 1000);
+  const again = await call('/api/finish', { token: s.data.token, taps, claim: { floor: r.result.floor, perfects: r.result.perfects } }, end + 1000);
   assert.equal(again.data.reason, 'token_used');
 });
 
@@ -98,21 +100,21 @@ test('trampas rechazadas por el servidor', async () => {
   const env = makeEnv(), { call } = mk(env);
   const fresh = async () => {
     const s = await call('/api/start', { mode: 'daily' }, T0, 20);
-    const taps = playBot(s.data.seed, { skill: 0.7, greed: 0.2, panic: 0, rngSeed: 9 });
+    const taps = playBot(s.data.seed, { skill: 0.7, panic: 0, rngSeed: 9 });
     const r = replay({ seed: s.data.seed, taps });
     assert.ok(r.ok);
-    return { token: s.data.token, taps, claim: { score: r.result.score, planet: r.result.planet } };
+    return { token: s.data.token, taps, claim: { floor: r.result.floor, perfects: r.result.perfects } };
   };
-  const end = T0 + 70000;
+  const end = T0 + 3600_000;
   let g = await fresh();
-  assert.equal((await call('/api/finish', { ...g, claim: { ...g.claim, score: g.claim.score * 2 } }, end, 20)).data.reason, 'claim_mismatch');
+  assert.equal((await call('/api/finish', { ...g, claim: { ...g.claim, floor: g.claim.floor + 5 } }, end, 20)).data.reason, 'claim_mismatch');
   g = await fresh();
   assert.equal((await call('/api/finish', g, end, 99)).data.reason, 'wrong_user');
   assert.equal((await call('/api/finish', { ...g, token: g.token.slice(0, -2) + '00' }, end, 20)).data.reason, 'bad_token');
-  assert.equal((await call('/api/finish', g, T0 + 20000, 20)).data.reason, 'too_fast');
+  assert.equal((await call('/api/finish', g, T0 + 500, 20)).data.reason, 'too_fast');
   const e2 = makeEnv(), m2 = mk(e2);
   const s = await m2.call('/api/start', { mode: 'daily' }, T0, 20);
-  assert.equal((await m2.call('/api/finish', { token: s.data.token, taps: [], claim: { score: 0, planet: 1 } }, T0 + 31 * 60000, 20)).data.reason, 'token_expired');
+  assert.equal((await m2.call('/api/finish', { token: s.data.token, taps: [], claim: { floor: 0, perfects: 0 } }, T0 + 71 * 60000, 20)).data.reason, 'token_expired');
   const req = new Request('https://api.example.dev/api/session', { method: 'POST', body: JSON.stringify({ initData: await initData(10, T0, '999:OTRO') }) });
   const bad = await handle(req, env, { now: () => T0 });
   assert.equal(((await bad.json()) as any).reason, 'telegram_bad_hash');
@@ -140,16 +142,16 @@ test('sesión: cuenta el día activo una vez, con la fuente del link', async () 
 test('Practice: se guarda rehecha; un puntaje inventado queda marcado', async () => {
   const env = makeEnv(), { call } = mk(env);
   const seed = 4242;
-  const taps = playBot(seed, { skill: 0.6, greed: 0.3, panic: 0, rngSeed: 4 });
+  const taps = playBot(seed, { skill: 0.6, panic: 0, rngSeed: 4 });
   const r = replay({ seed, taps });
   assert.ok(r.ok);
-  const ok = await call('/api/practice', { seed, taps, claim: { score: r.result.score, planet: r.result.planet }, wallMs: 61000 }, T0);
+  const ok = await call('/api/practice', { seed, taps, claim: { floor: r.result.floor, perfects: r.result.perfects }, wallMs: 61000 }, T0);
   assert.deepEqual(ok.data, { ok: true, saved: true, clean: true });
-  const bad = await call('/api/practice', { seed, taps, claim: { score: 999999, planet: r.result.planet }, wallMs: 61000 }, T0);
+  const bad = await call('/api/practice', { seed, taps, claim: { floor: 999999, perfects: r.result.perfects }, wallMs: 61000 }, T0);
   assert.equal(bad.data.clean, false);
-  const rows = env.DB.raw.prepare(`SELECT status, clean, reason, planet FROM runs ORDER BY clean DESC`).all() as any[];
+  const rows = env.DB.raw.prepare(`SELECT status, clean, reason, floor FROM runs ORDER BY clean DESC`).all() as any[];
   assert.equal(rows[0].clean, 1);
-  assert.equal(rows[0].planet, r.result.planet);
+  assert.equal(rows[0].floor, r.result.floor);
   assert.equal(rows[1].reason, 'claim_mismatch');
   const junk = await call('/api/practice', { seed: 'x', taps: 'y' }, T0);
   assert.equal(junk.data.clean, false);
@@ -202,14 +204,14 @@ test('informes: con token, sin nombres; sin token no', async () => {
   for (const uid of [10, 11, 12]) await call('/api/session', {}, T0, uid);
   await call('/api/session', {}, T0 + DAY, 10);
   await playDaily(10);
-  const seed = 7, taps = playBot(seed, { skill: 0.6, greed: 0.3, panic: 0, rngSeed: 4 }), r = replay({ seed, taps });
+  const seed = 7, taps = playBot(seed, { skill: 0.6, panic: 0, rngSeed: 4 }), r = replay({ seed, taps });
   assert.ok(r.ok);
-  await call('/api/practice', { seed, taps, claim: { score: r.result.score, planet: r.result.planet }, wallMs: 60000 }, T0, 11);
+  await call('/api/practice', { seed, taps, claim: { floor: r.result.floor, perfects: r.result.perfects }, wallMs: 60000 }, T0, 11);
   await call('/api/event', { events: { app_seconds: 120 } }, T0, 11);
   const today = T0 + 9 * DAY;
   assert.equal((await get('/api/stats/overview.json', today)).status, 401);
   assert.equal((await get('/api/stats/overview.json', today, 'nope')).status, 401);
-  for (const name of ['overview', 'retention', 'funnel', 'planets', 'design', 'sources', 'runs', 'players']) {
+  for (const name of ['overview', 'retention', 'funnel', 'floors', 'design', 'sources', 'runs', 'players']) {
     const res = await get(`/api/stats/${name}.json`, today, 'stats-test');
     assert.equal(res.status, 200, `${name}: ${res.text}`);
     assert.ok(!/Nacho|"user_id"|"10"/.test(res.text), `${name} deja ver datos personales`);

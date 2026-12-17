@@ -20,8 +20,8 @@ concurrency:
 
 env:
   # Dirección del servidor. La variable API_URL del repo la reemplaza si hace falta.
-  API_URL: ${{ vars.API_URL || 'https://orbit-hop-api.ronda32games.workers.dev' }}
-  D1_NAME: orbit-hop
+  API_URL: ${{ vars.API_URL || 'https://slice-stack-api.ronda32games.workers.dev' }}
+  D1_NAME: slice-stack
 
 jobs:
   test-build:

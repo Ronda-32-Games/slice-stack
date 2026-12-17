@@ -13,7 +13,7 @@ export function mulberry32(seed: number): Rng {
   };
 }
 
-/** Mezcla dos enteros en uno (para la clave de cada planeta). */
+/** Mezcla dos enteros en uno (para el ajuste de velocidad de cada piso). */
 export function mix(a: number, b: number): number {
   let h = (a ^ Math.imul(b | 0, 0x9e3779b1)) | 0;
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);

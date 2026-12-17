@@ -56,11 +56,11 @@ function mk(env: Env, bot = fakeBot().bot) {
   const playDaily = async (who: Who | number = 10, now = T0, rngSeed = 9, skill = 0.7) => {
     const s = await call('/api/start', { mode: 'daily' }, now, who);
     assert.equal(s.status, 200, JSON.stringify(s.data));
-    const taps = playBot(s.data.seed, { skill, greed: 0.2, panic: 0, rngSeed });
+    const taps = playBot(s.data.seed, { skill, panic: 0, rngSeed });
     const r = replay({ seed: s.data.seed, taps });
     assert.ok(r.ok);
     const end = now + (r.result.ticks / 60) * 1000 + 800;
-    const f = await call('/api/finish', { token: s.data.token, taps, claim: { score: r.result.score, planet: r.result.planet, checksum: r.result.checksum } }, end, who);
+    const f = await call('/api/finish', { token: s.data.token, taps, claim: { floor: r.result.floor, perfects: r.result.perfects, checksum: r.result.checksum } }, end, who);
     assert.equal(f.status, 200, JSON.stringify(f.data));
     return { f, r, end };
   };
@@ -96,7 +96,7 @@ test('abrir la tarjeta de otro deja a los dos como amigos', async () => {
   assert.equal(b.status, 200);
   assert.deepEqual(rows(env, `SELECT user_id, friend_id FROM friends ORDER BY user_id`).map(r => [r.user_id, r.friend_id]), [[10, 11], [11, 10]]);
   assert.equal(b.data.challenger.name, 'Nacho R.');
-  assert.equal(b.data.challenger.planet, 0);
+  assert.equal(b.data.challenger.floor, 0);
 });
 
 test('abrir tu propia tarjeta no te hace amigo de vos mismo', async () => {
@@ -147,10 +147,10 @@ test('código inválido se ignora', async () => {
 // ---- Task 3 -------------------------------------------------------------------
 
 const D0 = '2026-11-01';
-function seed(env: ReturnType<typeof makeEnv>, uid: number, name: string, planet: number, score: number, at = 1, day = D0) {
+function seed(env: ReturnType<typeof makeEnv>, uid: number, name: string, floor: number, perfects: number, at = 1, day = D0) {
   env.DB.raw.prepare(`INSERT OR IGNORE INTO users (id, name, created_at, last_seen, can_write) VALUES (?1, ?2, 1, 1, 1)`).run(uid, name);
-  env.DB.raw.prepare(`INSERT OR REPLACE INTO daily_best (day, user_id, planet, score, label, run_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`)
-    .run(day, uid, planet, score, String(planet), `r${uid}${day}`, at);
+  env.DB.raw.prepare(`INSERT OR REPLACE INTO daily_best (day, user_id, floor, perfects, run_id, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
+    .run(day, uid, floor, perfects, `r${uid}${day}`, at);
 }
 function befriend(env: ReturnType<typeof makeEnv>, a: number, b: number) {
   env.DB.raw.prepare(`INSERT OR IGNORE INTO friends (user_id, friend_id, since) VALUES (?1, ?2, 1), (?2, ?1, 1)`).run(a, b);
@@ -167,7 +167,7 @@ test('Friends muestra a vos y a tus amigos con puntaje hoy, en orden de ranking'
   befriend(env, 10, 11); befriend(env, 10, 14); group(env, '-1', 10, 12);
   const r = await call('/api/boards', {}, T0, 10);
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.deepEqual(r.data.boards.friends.map((x: any) => [x.name, x.planet, x.me]), [['Friend', 15, false], ['Mate', 12, false], ['Me', 12, true]]);
+  assert.deepEqual(r.data.boards.friends.map((x: any) => [x.name, x.floor, x.me]), [['Friend', 15, false], ['Mate', 12, false], ['Me', 12, true]]);
   assert.equal(r.data.boards.friendRank, 3);
   assert.equal(r.data.boards.world[0].name, 'Stranger');
   const s = await call('/api/session', {}, T0, 10);
@@ -207,8 +207,8 @@ import { dailySeed } from '../src/server/token.ts';
 /** Resultado que va a sacar playDaily(…, T0, rngSeed) sin jugarlo. */
 async function expected(rngSeed = 9) {
   const seedN = await dailySeed(D0, 'daily-secret-test');
-  const r = replay({ seed: seedN, taps: playBot(seedN, { skill: 0.7, greed: 0.2, panic: 0, rngSeed }) });
-  assert.ok(r.ok && r.result.planet >= 3, 'la partida de prueba tiene que llegar al menos al planeta 3');
+  const r = replay({ seed: seedN, taps: playBot(seedN, { skill: 0.7, panic: 0, rngSeed }) });
+  assert.ok(r.ok && r.result.floor >= 3, 'la partida de prueba tiene que llegar al menos al piso 3');
   return r.result;
 }
 const sends = (log: BotLog) => log.filter(c => c.method === 'sendMessage');
@@ -217,20 +217,20 @@ const NACHO: Who = { uid: 10, first: 'Nacho', last: 'Rud' };
 test('pasar a un amigo le manda el aviso con el texto exacto', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  seed(env, 11, 'Juan B.', e.planet - 1, e.score, 1); befriend(env, 10, 11);
+  seed(env, 11, 'Juan B.', e.floor - 1, e.perfects, 1); befriend(env, 10, 11);
   await playDaily(NACHO);
   const s = sends(fb.log);
   assert.equal(s.length, 1);
   assert.equal(s[0]!.body.chat_id, 11);
-  assert.equal(s[0]!.body.text, `Nacho R. just beat you in today's Orbit Hop: planet ${e.label} vs your ${e.planet - 1}. Take it back!`);
-  assert.deepEqual(s[0]!.body.reply_markup, { inline_keyboard: [[{ text: '▶ Play', url: 'https://t.me/ronda32games_bot/orbithop' }]] });
+  assert.equal(s[0]!.body.text, `Nacho R. just beat you in today's Slice Stack: ${e.floor} floors vs your ${e.floor - 1}. Take it back!`);
+  assert.deepEqual(s[0]!.body.reply_markup, { inline_keyboard: [[{ text: '▶ Play', url: 'https://t.me/ronda32games_bot/slicestack' }]] });
 });
 
 test('no avisa si el amigo no jugó hoy, lo apagó, no dio permiso o es del ranking mundial', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
   env.DB.raw.prepare(`INSERT INTO users (id, name, created_at, last_seen, can_write) VALUES (11, 'Idle', 1, 1, 1)`).run();
-  seed(env, 12, 'Off', e.planet - 1, 0); seed(env, 13, 'NoPerm', e.planet - 1, 0); seed(env, 14, 'Stranger', e.planet - 1, 0);
+  seed(env, 12, 'Off', e.floor - 1, 0); seed(env, 13, 'NoPerm', e.floor - 1, 0); seed(env, 14, 'Stranger', e.floor - 1, 0);
   env.DB.raw.exec(`UPDATE users SET alerts_on = 0 WHERE id = 12; UPDATE users SET can_write = 0 WHERE id = 13;`);
   befriend(env, 10, 11); befriend(env, 10, 12); group(env, '-9', 10, 13);
   await playDaily(NACHO);
@@ -240,7 +240,7 @@ test('no avisa si el amigo no jugó hoy, lo apagó, no dio permiso o es del rank
 test('empatar no es pasar', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  seed(env, 11, 'Twin', e.planet, e.score); befriend(env, 10, 11);
+  seed(env, 11, 'Twin', e.floor, e.perfects); befriend(env, 10, 11);
   await playDaily(NACHO);
   assert.equal(sends(fb.log).length, 0);
 });
@@ -248,7 +248,7 @@ test('empatar no es pasar', async () => {
 test('si ya lo había pasado antes, no vuelve a avisar', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  seed(env, 10, 'Nacho R.', e.planet - 1, 0); seed(env, 11, 'Behind', e.planet - 2, 0); befriend(env, 10, 11);
+  seed(env, 10, 'Nacho R.', e.floor - 1, 0); seed(env, 11, 'Behind', e.floor - 2, 0); befriend(env, 10, 11);
   const { f } = await playDaily(NACHO);
   assert.equal(f.data.improved, true);
   assert.equal(sends(fb.log).length, 0);
@@ -258,7 +258,7 @@ test('cada vez que lo pasan avisa', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
   // El 11 había retomado la punta sobre el mejor anterior del 10; el 10 lo vuelve a pasar.
-  seed(env, 10, 'Nacho R.', e.planet - 3, 0); seed(env, 11, 'Back', e.planet - 1, 0); befriend(env, 10, 11);
+  seed(env, 10, 'Nacho R.', e.floor - 3, 0); seed(env, 11, 'Back', e.floor - 1, 0); befriend(env, 10, 11);
   await playDaily(NACHO);
   assert.equal(sends(fb.log).length, 1);
 });
@@ -266,7 +266,7 @@ test('cada vez que lo pasan avisa', async () => {
 test('403 apaga el permiso', async () => {
   const env = makeEnv(), fb = fakeBot(m => m === 'sendMessage' ? { ok: false, status: 403 } : { ok: true, status: 200 }), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  seed(env, 11, 'Blocked', e.planet - 1, 0); befriend(env, 10, 11);
+  seed(env, 11, 'Blocked', e.floor - 1, 0); befriend(env, 10, 11);
   await playDaily(NACHO);
   assert.equal(sends(fb.log).length, 1);
   assert.equal(rows(env, `SELECT can_write FROM users WHERE id = 11`)[0].can_write, 0);
@@ -275,8 +275,8 @@ test('403 apaga el permiso', async () => {
 test('como máximo 40 avisos por partida', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  for (let i = 0; i < 25; i++) { seed(env, 200 + i, `G${i}`, e.planet - 1, 1000 - i); group(env, '-7', 10, 200 + i); }
-  for (let i = 0; i < 20; i++) { seed(env, 300 + i, `F${i}`, e.planet - 2, 1000 - i); befriend(env, 10, 300 + i); }
+  for (let i = 0; i < 25; i++) { seed(env, 200 + i, `G${i}`, e.floor - 1, 1000 - i); group(env, '-7', 10, 200 + i); }
+  for (let i = 0; i < 20; i++) { seed(env, 300 + i, `F${i}`, e.floor - 2, 1000 - i); befriend(env, 10, 300 + i); }
   await playDaily(NACHO);
   const ids = sends(fb.log).map(c => c.body.chat_id);
   assert.equal(ids.length, 40);
@@ -312,10 +312,10 @@ test('arma la tarjeta con foto, texto y botón Play con el código del que desaf
   assert.equal(b.allow_group_chats, true);
   assert.notEqual(b.allow_channel_chats, true, 'en canales cualquiera que toque quedaría amigo de quien la puso');
   assert.equal(b.result.type, 'photo');
-  assert.equal(b.result.photo_url, 'https://ronda-32-games.github.io/orbit-hop/share-card.jpg');
-  assert.equal(b.result.thumbnail_url, 'https://ronda-32-games.github.io/orbit-hop/share-card.jpg');
-  assert.equal(b.result.caption, `Nacho R. reached planet ${r.result.label} in today's Orbit Hop. Can you beat it?`);
-  assert.deepEqual(b.result.reply_markup, { inline_keyboard: [[{ text: '▶ Play', url: `https://t.me/ronda32games_bot/orbithop?startapp=c_${code}` }]] });
+  assert.equal(b.result.photo_url, 'https://ronda-32-games.github.io/slice-stack/share-card.jpg');
+  assert.equal(b.result.thumbnail_url, 'https://ronda-32-games.github.io/slice-stack/share-card.jpg');
+  assert.equal(b.result.caption, `Nacho R. stacked ${r.result.floor} floors in today's Slice Stack. Can you beat it?`);
+  assert.deepEqual(b.result.reply_markup, { inline_keyboard: [[{ text: '▶ Play', url: `https://t.me/ronda32games_bot/slicestack?startapp=c_${code}` }]] });
   assert.ok(b.result.id.length > 0 && b.result.id.length <= 64);
 });
 
@@ -339,7 +339,7 @@ test('si Telegram falla responde 502', async () => {
 test('un nombre con link no llega al aviso: dice A friend', async () => {
   const env = makeEnv(), fb = fakeBot(), { playDaily } = mk(env, fb.bot);
   const e = await expected();
-  seed(env, 11, 'Juan B.', e.planet - 1, 0); befriend(env, 10, 11);
+  seed(env, 11, 'Juan B.', e.floor - 1, 0); befriend(env, 10, 11);
   await playDaily({ uid: 10, first: 't.me/scam_bot' });
   const s = sends(fb.log);
   assert.equal(s.length, 1);
