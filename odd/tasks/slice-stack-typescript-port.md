@@ -14,7 +14,7 @@ Branch: `feat/typescript-port` (new local repo `slice-stack-repo`, no remote yet
 ## Tasks
 
 - T1 [S1,S2,S2b,S5] rules: config, sim, validator, bot, golden, tests — inline — done (14 tests pass)
-- T2 [S1,S2,S3] client: render, main, HUD, cues, tutorial, page — inline — pending
+- T2 [S1,S2,S3] client: render, main, HUD, cues, tutorial, page — inline — done (browser: menu, tutorial, run, result, selftest PASS)
 - T3 [S3,S5] server: worker, boards, bot alerts, stats, migrations, tests — inline — pending
 - T4 [S3,S6] build, workflow, README, share images; browser check — inline — pending
 

@@ -1,70 +1,42 @@
 /**
- * Renderer — Dirección C «Neón Suave» (aprobada por Ignacio, 2026-11).
- * Fondo espacio profundo, objetos con glow neón, sin bordes duros.
- * Solo lee el estado: nada de lo que pasa acá cambia la partida,
- * así que acá sí se puede usar Math.*.
+ * Renderer: el mismo look del build de Godot (fondo con rayas diagonales, bloques con
+ * degradé y borde claro arriba, pedazos que caen girando, destellos en los perfectos).
+ * Solo lee el estado: nada de lo que pasa acá cambia la partida, así que acá sí se
+ * puede usar Math.* y azar.
  */
-import {
-  astPos, fieldOf, kids, label, launchDir, puPos, shipOnOrbit, wallRadius,
-  type GameState, type PNode, type PuType, type SimEvent,
-} from '../rules/index.ts';
+import type { GameState, SimEvent, Slab } from '../rules/index.ts';
 
-// ── Paleta base ────────────────────────────────────────────────────────────
-const COL = {
-  tinta: '#080814',   // fondo espacio profundo
-  tinta2: '#12103a',  // fondo gradiente borde
-  papel: '#F2EDE3',
-  lima: '#C5F04A',
-  coral: '#FF5A47',
-  cielo: '#5EA2FF',
-  amarillo: '#F4B740',
-  lila: '#B98CFF',
-  rosa: '#FF9AD5',
-};
+const FONT = '"Open Sans","Segoe UI",system-ui,sans-serif';
+/** gravedad y vida de los pedazos (Debris en Godot) */
+const GRAVITY = 2600;
+const DEBRIS_LIFE = 1.6;
 
-// ── Colores neón por planeta (4 tipos, cíclicos por n.num % 4) ─────────────
-// 0 = círculo violeta, 1 = octágono cyan, 2 = oval pink-magenta, 3 = pentágono dorado
-const PLANET_NEON = [
-  { gIn: '#7040d0', gOut: '#c080ff', dot: 'rgba(192,128,255,0.7)', sides: 0, scaleY: 1.0,  detail: 'ring'   },
-  { gIn: '#20a090', gOut: '#40e8d0', dot: 'rgba(64,232,208,0.7)',  sides: 8, scaleY: 1.0,  detail: 'crater' },
-  { gIn: '#c02080', gOut: '#ff60c0', dot: 'rgba(255,96,192,0.6)',  sides: 0, scaleY: 0.58, detail: 'cloud'  },
-  { gIn: '#906010', gOut: '#f0c040', dot: 'rgba(240,192,64,0.65)', sides: 5, scaleY: 1.0,  detail: 'dot'    },
-];
+interface Piece { x: number; y: number; w: number; vx: number; vy: number; rot: number; vr: number; life: number; c: string }
+interface Fx { x: number; y: number; w: number; life: number; c: string; txt: string; ring: boolean }
+interface Spark { x: number; y: number; vx: number; vy: number; life: number; c: string }
 
-// Planeta especial #32: dorado brillante
-const PLANET_32 = { gIn: '#a07010', gOut: '#ffd060', dot: 'rgba(255,210,80,0.8)', sides: 0, scaleY: 1.0, detail: 'ring' };
-// Planeta rama B: violeta intenso
-const PLANET_B  = { gIn: '#5020a0', gOut: '#9060e0', dot: 'rgba(160,96,240,0.75)', sides: 6, scaleY: 1.0, detail: 'crater' };
-
-export const PU_STYLE: Record<PuType, { c: string; txt: string; icon: string }> = {
-  grav:   { c: '#40d0c0', txt: 'GRAVITY', icon: '◆' },
-  shield: { c: COL.cielo, txt: 'SHIELD',  icon: '○' },
-  aim:    { c: COL.papel, txt: 'AIM',     icon: '⊕' },
-  slow:   { c: COL.rosa,  txt: 'SLOW',    icon: '⧗' },
-};
-const FONT = 'ui-monospace,"SF Mono",Menlo,Consolas,monospace';
-
-interface Fx { x: number; y: number; life: number; c: string; txt: string; ring: boolean }
-
-// ── Estrellas (fijas, generadas una sola vez) ──────────────────────────────
-interface Star { x: number; y: number; r: number; a: number; twinkleOff: number }
-const STARS: Star[] = Array.from({ length: 90 }, () => ({
-  x: Math.random(),
-  y: Math.random(),
-  r: 0.4 + Math.random() * 1.1,
-  a: 0.35 + Math.random() * 0.65,
-  twinkleOff: Math.random() * Math.PI * 2,
-}));
+/** Color de un piso: el tono avanza un poco con cada piso. */
+export function blockColor(hue: number, floor: number, gold: boolean, light = 0): string {
+  if (gold) return `hsl(45 92% ${58 + light}%)`;
+  const h = (hue + floor * 5) % 360;
+  return `hsl(${h} 62% ${54 + light}%)`;
+}
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
-  private W = 0; private H = 0; private dpr = 1; private zoom = 1;
-  private cam = { x: 0, y: -60 };
+  private W = 0; private H = 0; private dpr = 1;
+  /** escala del campo de 720 px de ancho a la pantalla */
+  private k = 1;
+  private camY = 0;
+  private pieces: Piece[] = [];
   private fx: Fx[] = [];
-  private trail: { x: number; y: number }[] = [];
-  private visited: PNode[] = [];
+  private sparks: Spark[] = [];
+  private shake = 0;
+  private squash = 0;
+  private flash = 0;
   private t = 0;
-  private lastCur: PNode | null = null;
+  /** pisos de la torre (copia para dibujar; la base es el piso 0) */
+  private tower: Slab[] = [];
 
   constructor(private cv: HTMLCanvasElement) {
     this.ctx = cv.getContext('2d', { alpha: false })!;
@@ -76,413 +48,199 @@ export class Renderer {
     this.dpr = Math.min(devicePixelRatio || 1, 2.5);
     this.W = this.cv.clientWidth; this.H = this.cv.clientHeight;
     this.cv.width = Math.round(this.W * this.dpr); this.cv.height = Math.round(this.H * this.dpr);
-    this.zoom = Math.max(0.55, Math.min(1.25, this.W / 420, this.H / 760));
   }
 
   reset(s: GameState) {
-    this.fx = []; this.trail = []; this.visited = []; this.lastCur = s.cur;
-    const p = s.cur;
-    this.cam = { x: p.x, y: p.y - 60 };
+    this.pieces = []; this.fx = []; this.sparks = [];
+    this.shake = 0; this.squash = 0; this.flash = 0;
+    this.tower = [s.top];
+    this.camY = this.camTarget(s);
   }
 
-  onEvents(evs: SimEvent[]) {
+  onEvents(evs: SimEvent[], s: GameState) {
+    const r = s.rules;
     for (const e of evs) {
       switch (e.type) {
-        case 'capture': {
-          const txt = e.depth > 1 ? `SKIP x${e.depth}` : e.perfect ? 'PERFECT' : '';
-          this.add(e.x, e.y, e.perfect ? COL.lima : COL.cielo, txt);
+        case 'place': {
+          this.tower.push(e.slab);
+          if (this.tower.length > 80) this.tower.shift();
+          this.squash = 1;
+          const y = this.slabY(e.slab.floor, s);
+          if (e.perfect) {
+            this.fx.push({ x: e.slab.x, y, w: e.slab.w, life: 1, c: '#ffffff', txt: e.streak >= 2 ? `PERFECT x${e.streak}` : 'PERFECT', ring: true });
+            this.flash = Math.max(this.flash, 0.35);
+          }
+          if (e.grew) this.fx.push({ x: e.slab.x, y: y - 50, w: 0, life: 1.1, c: '#c5f04a', txt: `+${r.growAmount}`, ring: false });
+          if (e.slab.gold) {
+            this.burst(e.slab.x, y, e.slab.w, 'hsl(45 95% 65%)', 40);
+            this.fx.push({ x: e.slab.x, y: y - 90, w: 0, life: 1.4, c: 'hsl(45 95% 65%)', txt: `${e.slab.floor}!`, ring: false });
+          } else if (e.perfect) this.burst(e.slab.x, y, e.slab.w, '#ffffff', 14);
           break;
         }
-        case 'launch': this.trail = []; break;
-        case 'miss': this.trail = []; this.add(e.x, e.y, COL.coral, 'BOOM'); break;
-        case 'asteroidBroken': this.add(e.x, e.y, '#40e8d0', 'CRASH!'); break;
-        case 'powerup': this.add(e.x, e.y, PU_STYLE[e.pu].c, PU_STYLE[e.pu].txt, 1.3); break;
-        case 'timeBonus': this.add(e.x, e.y + 46, COL.lima, `+${Math.round(e.ticks / 60)}s`, 1.2, false); break;
-        case 'bonus32': this.add(e.x, e.y, COL.amarillo, '32!', 1.6); break;
+        case 'cut':
+          this.drop(e.x, this.slabY(e.floor, s), e.w, e.side, blockColor(s.hue, e.floor, false));
+          this.shake = Math.max(this.shake, 0.18);
+          break;
+        case 'miss':
+          this.drop(e.x, this.slabY(e.floor, s), e.w, e.x > s.top.x ? 1 : -1, blockColor(s.hue, e.floor, false));
+          this.shake = 0.6;
+          this.flash = 0.5;
+          break;
       }
     }
   }
 
-  private add(x: number, y: number, c: string, txt: string, life = 1, ring = true) {
-    this.fx.push({ x, y, c, txt, life, ring });
+  private drop(x: number, y: number, w: number, side: number, c: string) {
+    this.pieces.push({
+      x, y, w, c, life: DEBRIS_LIFE,
+      vx: side * (120 + Math.random() * 140), vy: -(120 + Math.random() * 140),
+      rot: 0, vr: side * (2.5 + Math.random() * 3.5),
+    });
+  }
+
+  private burst(x: number, y: number, w: number, c: string, n: number) {
+    for (let i = 0; i < n; i++) {
+      this.sparks.push({ x: x + (Math.random() - 0.5) * w, y, vx: (Math.random() - 0.5) * 300, vy: -150 - Math.random() * 450, life: 0.6 + Math.random() * 0.5, c });
+    }
+  }
+
+  /** y del borde de arriba del piso `floor` en coordenadas del campo */
+  private slabY(floor: number, s: GameState): number {
+    return s.rules.baseY - floor * s.rules.blockH;
+  }
+
+  private viewH(): number {
+    return this.H / this.k;
+  }
+
+  /** La cámara deja el bloque que se mueve a mitad de pantalla (la base sigue hasta abajo). */
+  private camTarget(s: GameState): number {
+    return this.slabY(s.floor + 1, s) - this.viewH() * 0.5;
   }
 
   draw(s: GameState, dtS: number) {
-    const x = this.ctx, Z = this.zoom;
+    const c = this.ctx, r = s.rules;
     this.t += dtS;
-    if (this.lastCur && this.lastCur !== s.cur) {
-      this.visited.push(this.lastCur);
-      if (this.visited.length > 2) this.visited.shift();
+    this.k = Math.min(this.W / r.fieldW, this.H / 900);
+    const k = this.k, vh = this.viewH();
+    const ox = (this.W / k - r.fieldW) / 2;
+    this.camY += (this.camTarget(s) - this.camY) * Math.min(1, dtS * 6);
+    this.shake = Math.max(0, this.shake - dtS * 1.6);
+    this.squash = Math.max(0, this.squash - dtS * 5);
+    this.flash = Math.max(0, this.flash - dtS * 2);
+
+    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.background(s);
+
+    const sh = this.shake * this.shake * 14;
+    c.setTransform(this.dpr * k, 0, 0, this.dpr * k, 0, 0);
+    c.translate(ox + (Math.random() - 0.5) * sh, -this.camY + (Math.random() - 0.5) * sh);
+
+    // torre: la base sigue hasta abajo de la pantalla
+    const base = this.tower[0]!;
+    const bottom = this.camY + vh + 40;
+    for (let y = r.baseY; y < bottom; y += r.blockH) {
+      const depth = (y - r.baseY) / r.blockH;
+      this.block(base.x, y, base.w, blockColor(s.hue, -1 - depth, false, -Math.min(30, depth * 3)), false);
     }
-    this.lastCur = s.cur;
-    const ship = s.fly ? { x: s.fly.x, y: s.fly.y } : shipOnOrbit(s);
-    if (s.fly) { this.trail.push(ship); if (this.trail.length > 22) this.trail.shift(); }
-    else if (this.trail.length) this.trail.shift();
-
-    const tg = s.fly ?? s.cur;
-    const k = 1 - Math.pow(0.92, dtS * 60);
-    this.cam.x += (tg.x - this.cam.x) * k;
-    this.cam.y += (tg.y - 60 - this.cam.y) * k;
-
-    x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
-    // ── Fondo espacio profundo ─────────────────────────────────────────────
-    const bg = x.createRadialGradient(this.W / 2, this.H / 2, 0, this.W / 2, this.H / 2, Math.max(this.W, this.H) * 0.75);
-    bg.addColorStop(0, '#12103a');
-    bg.addColorStop(1, '#080814');
-    x.fillStyle = bg;
-    x.fillRect(0, 0, this.W, this.H);
-
-    // ── Estrellas ──────────────────────────────────────────────────────────
-    x.save();
-    for (const s2 of STARS) {
-      const tw = 0.85 + 0.15 * Math.sin(this.t * 1.8 + s2.twinkleOff);
-      const alpha = s2.a * tw;
-      x.shadowColor = 'rgba(220,220,255,' + (alpha * 0.6) + ')';
-      x.shadowBlur = s2.r * 3;
-      x.fillStyle = 'rgba(255,255,255,' + alpha + ')';
-      x.beginPath();
-      x.arc(s2.x * this.W, s2.y * this.H, s2.r, 0, Math.PI * 2);
-      x.fill();
+    for (let i = 1; i < this.tower.length; i++) {
+      const b = this.tower[i]!;
+      const y = this.slabY(b.floor, s);
+      if (y > bottom || y < this.camY - r.blockH) continue;
+      const isTop = i === this.tower.length - 1;
+      const sq = isTop ? this.squash * 0.12 : 0;
+      this.block(b.x, y + r.blockH * sq, b.w * (1 + sq * 0.5), blockColor(s.hue, b.floor, b.gold), b.gold, 1 - sq);
     }
-    x.shadowBlur = 0;
-    x.restore();
 
-    x.save();
-    x.translate(this.W / 2, this.H * 0.62);
-    x.scale(Z, Z);
-    x.translate(-this.cam.x, -this.cam.y);
+    // bloque que se mueve
+    if (!s.ended) {
+      const y = this.slabY(s.floor + 1, s);
+      // guía: sombra de dónde caería
+      c.fillStyle = 'rgba(255,255,255,0.06)';
+      c.fillRect(s.mov.x - s.mov.w / 2, y + r.blockH, s.mov.w, 4);
+      this.block(s.mov.x, y, s.mov.w, blockColor(s.hue, s.floor + 1, (s.floor + 1) % r.goldEvery === 0, 6), (s.floor + 1) % r.goldEvery === 0);
+    }
 
-    // ── Pared (radio de alcance) ───────────────────────────────────────────
-    const wr = wallRadius(s);
-    x.strokeStyle = 'rgba(255,90,71,.25)';
-    x.shadowColor = 'rgba(255,90,71,.3)'; x.shadowBlur = 8;
-    x.lineWidth = 2;
-    x.beginPath(); x.arc(s.cur.x, s.cur.y, wr, 0, Math.PI * 2); x.stroke();
-    x.shadowBlur = 0;
+    // pedazos que caen
+    for (const p of this.pieces) {
+      p.vy += GRAVITY * dtS; p.x += p.vx * dtS; p.y += p.vy * dtS; p.rot += p.vr * dtS; p.life -= dtS;
+      c.save();
+      c.translate(p.x, p.y + r.blockH / 2);
+      c.rotate(p.rot);
+      c.globalAlpha = Math.max(0, Math.min(1, p.life / 0.4));
+      this.block(0, -r.blockH / 2, p.w, p.c, false);
+      c.restore();
+    }
+    this.pieces = this.pieces.filter(p => p.life > 0);
 
-    // ── Líneas de árbol ───────────────────────────────────────────────────
-    const vis = this.visible(s);
-    const next = kids(s.cur, s.rules);
-    x.lineWidth = 1;
-    for (const n of vis) {
-      if (n.par && vis.includes(n.par)) {
-        x.strokeStyle = 'rgba(180,150,255,.07)';
-        x.beginPath(); x.moveTo(n.par.x, n.par.y); x.lineTo(n.x, n.y); x.stroke();
+    for (const p of this.sparks) {
+      p.vy += 900 * dtS; p.x += p.vx * dtS; p.y += p.vy * dtS; p.life -= dtS;
+      c.globalAlpha = Math.max(0, Math.min(1, p.life * 2));
+      c.fillStyle = p.c;
+      c.fillRect(p.x - 3, p.y - 3, 6, 6);
+    }
+    c.globalAlpha = 1;
+    this.sparks = this.sparks.filter(p => p.life > 0);
+
+    for (const f of this.fx) {
+      f.life -= dtS;
+      const a = Math.max(0, Math.min(1, f.life * 1.6));
+      c.globalAlpha = a;
+      if (f.ring) {
+        const g = (1 - f.life) * 26;
+        c.strokeStyle = f.c; c.lineWidth = 4;
+        c.strokeRect(f.x - f.w / 2 - g, f.y - g, f.w + g * 2, r.blockH + g * 2);
+      }
+      if (f.txt) {
+        c.fillStyle = f.c;
+        c.font = `800 40px ${FONT}`;
+        c.textAlign = 'center';
+        c.fillText(f.txt, f.x, f.y - 26 - (1 - f.life) * 50);
       }
     }
+    c.globalAlpha = 1;
+    this.fx = this.fx.filter(f => f.life > 0);
 
-    // ── Campo orbital (círculo punteado) ──────────────────────────────────
-    for (const n of vis) {
-      const isNext = next.includes(n);
-      const ahead = n.num > s.cur.num;
-      const def = this.planetDef(n);
-      const orbitAlpha = isNext ? (s.grav > 0 ? 0.75 : 0.45) : ahead ? 0.15 : 0.06;
-      x.strokeStyle = isNext
-        ? `rgba(${isNext && s.grav > 0 ? '197,240,74' : def.gOut.replace('#', '').match(/../g)!.map(h => parseInt(h, 16)).join(',')}, ${orbitAlpha})`
-        : `rgba(200,180,255,${orbitAlpha})`;
-      x.lineWidth = 1.2; x.setLineDash([4, 7]);
-      x.beginPath(); x.arc(n.x, n.y, fieldOf(s, n), 0, Math.PI * 2); x.stroke();
-      x.setLineDash([]);
+    if (this.flash > 0) {
+      c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      c.fillStyle = `rgba(255,255,255,${this.flash * 0.35})`;
+      c.fillRect(0, 0, this.W, this.H);
     }
-
-    for (const n of vis) this.drawPlanet(s, n, next.includes(n));
-    for (const n of vis) if (n.par && vis.includes(n.par)) { this.drawAsteroid(s, n); this.drawPowerUp(n); }
-
-    // ── Mira de lanzamiento ───────────────────────────────────────────────
-    if (s.aim > 0 && !s.fly) {
-      const d = launchDir(s);
-      x.strokeStyle = 'rgba(220,200,255,.45)'; x.setLineDash([2, 9]);
-      x.lineWidth = 1;
-      x.beginPath(); x.moveTo(ship.x, ship.y); x.lineTo(ship.x + d.x * wr, ship.y + d.y * wr); x.stroke();
-      x.setLineDash([]);
-    }
-
-    this.drawTrail();
-    this.drawShip(s, ship);
-    this.drawFx(dtS);
-    x.restore();
   }
 
-  // ── Selector de definición de planeta ─────────────────────────────────────
-  private planetDef(n: PNode) {
-    if (n.num === 32) return PLANET_32;
-    if (n.br === 'b') return PLANET_B;
-    return PLANET_NEON[n.num % 4]!;
+  /** Bloque con degradé, borde claro arriba y una línea oscura abajo (como block.gd). */
+  private block(x: number, y: number, w: number, color: string, gold: boolean, hScale = 1) {
+    const c = this.ctx, h = 56 * hScale, l = x - w / 2;
+    c.fillStyle = color;
+    c.fillRect(l, y, w, h);
+    const g = c.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, 'rgba(255,255,255,0.16)');
+    g.addColorStop(1, 'rgba(0,0,0,0.22)');
+    c.fillStyle = g;
+    c.fillRect(l, y, w, h);
+    c.fillStyle = gold ? 'rgba(255,250,210,0.85)' : 'rgba(255,255,255,0.45)';
+    c.fillRect(l, y, w, 5);
+    c.fillStyle = 'rgba(0,0,0,0.25)';
+    c.fillRect(l, y + h - 3, w, 3);
   }
 
-  // ── Helpers de forma ──────────────────────────────────────────────────────
-  /** Traza un polígono regular de `sides` lados centrado en (0,0) radio `r`. */
-  private polyPath(sides: number, r: number, angleOff = 0) {
-    const x = this.ctx;
-    x.beginPath();
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2 + angleOff;
-      if (i === 0) x.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-      else x.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    x.closePath();
-  }
-
-  // ── Planeta ────────────────────────────────────────────────────────────────
-  private drawPlanet(s: GameState, n: PNode, isNext: boolean) {
-    const x = this.ctx;
-    const def = this.planetDef(n);
-    const R = 16;
-    const alive = n.num <= s.cur.num || isNext || n.num > s.cur.num;
-
-    x.save();
-    x.translate(n.x, n.y);
-
-    // Glow exterior difuso del planeta
-    const glowAlpha = alive ? 0.55 : 0.25;
-    x.shadowColor = def.gOut;
-    x.shadowBlur = 18;
-
-    // Gradiente radial interior→exterior
-    const gr = x.createRadialGradient(0, 0, R * 0.1, 0, 0, R);
-    gr.addColorStop(0, def.gIn);
-    gr.addColorStop(1, def.gOut);
-    x.fillStyle = gr;
-    x.globalAlpha = glowAlpha + (alive ? 0.45 : 0);
-
-    if (def.sides === 0) {
-      // Círculo o elipse
-      x.scale(1, def.scaleY);
-      x.beginPath(); x.arc(0, 0, R, 0, Math.PI * 2); x.fill();
-    } else {
-      // Polígono regular
-      const angleOff = -Math.PI / 2;
-      x.scale(1, def.scaleY);
-      this.polyPath(def.sides, R, angleOff);
-      x.fill();
-    }
-    x.shadowBlur = 0;
-    x.globalAlpha = 1;
-    x.restore();
-
-    // ── Número en el centro ────────────────────────────────────────────────
-    x.save();
-    x.translate(n.x, n.y);
-    x.shadowColor = 'rgba(0,0,0,0.7)'; x.shadowBlur = 4;
-    x.fillStyle = 'rgba(255,255,255,0.92)';
-    x.font = `700 11px ${FONT}`;
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(label(n), 0, 1);
-    x.shadowBlur = 0;
-    x.restore();
-
-    // ── Puntos orbitales (dots) ────────────────────────────────────────────
-    const dotCount = 6;
-    const orbitR = fieldOf(s, n);
-    const dotAlpha = isNext ? 0.55 : n.num > s.cur.num ? 0.28 : 0.14;
-    x.save();
-    x.translate(n.x, n.y);
-    for (let i = 0; i < dotCount; i++) {
-      const a = (i / dotCount) * Math.PI * 2 + this.t * 0.25;
-      const dx = Math.cos(a) * orbitR, dy = Math.sin(a) * orbitR;
-      x.fillStyle = def.dot.replace(/[\d.]+\)$/, `${dotAlpha})`);
-      x.beginPath(); x.arc(dx, dy, 1.5, 0, Math.PI * 2); x.fill();
-    }
-    x.restore();
-  }
-
-  // ── Asteroide ─────────────────────────────────────────────────────────────
-  private drawAsteroid(s: GameState, n: PNode) {
-    if (!n.ast || n.ast.dead) return;
-    const x = this.ctx, q = astPos(n, s.astT), R = s.rules.astR;
-
-    x.save();
-    x.translate(q.x, q.y);
-
-    // Glow rojo-naranja de peligro
-    x.shadowColor = 'rgba(255,80,20,0.85)';
-    x.shadowBlur = 18;
-
-    // Roca marrón: forma irregular (7 vértices)
-    x.fillStyle = '#7a5a3a';
-    x.beginPath();
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + this.t * 0.6;
-      const rr = R * (i % 2 ? 0.78 : 1.0);
-      const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
-      if (i === 0) x.moveTo(px, py); else x.lineTo(px, py);
-    }
-    x.closePath();
-    x.fill();
-
-    // Borde naranja neón
-    x.shadowColor = 'rgba(255,80,20,0.7)';
-    x.shadowBlur = 10;
-    x.strokeStyle = 'rgba(255,100,30,0.95)';
-    x.lineWidth = 2;
-    x.stroke();
-
-    x.shadowBlur = 0;
-    x.restore();
-  }
-
-  // ── Power-up ───────────────────────────────────────────────────────────────
-  private drawPowerUp(n: PNode) {
-    if (!n.pu || n.pu.taken) return;
-    const x = this.ctx, q = puPos(n), pulse = 9 + Math.sin(this.t * 5) * 2, st = PU_STYLE[n.pu.t];
-
-    x.save();
-    x.translate(q.x, q.y);
-    x.shadowColor = st.c;
-    x.shadowBlur = 14;
-    x.strokeStyle = st.c;
-    x.fillStyle = st.c;
-    x.lineWidth = 2.5;
-
-    switch (n.pu.t) {
-      case 'grav': {
-        // 4 flechas apuntando hacia el centro (gravity well)
-        const arrowLen = pulse * 1.05;
-        const arrowTip = pulse * 0.52;
-        const hw = pulse * 0.26; // ancho cabeza de flecha
-        for (let i = 0; i < 4; i++) {
-          const a = (i / 4) * Math.PI * 2;
-          const tx = Math.cos(a), ty = Math.sin(a);
-          const nx2 = -ty, ny2 = tx; // normal
-          // Cola → punta (hacia centro)
-          const tailX = tx * arrowLen, tailY = ty * arrowLen;
-          const tipX  = tx * arrowTip, tipY  = ty * arrowTip;
-          // Cabeza de flecha
-          const hx1 = tipX + nx2 * hw + tx * hw, hy1 = tipY + ny2 * hw + ty * hw;
-          const hx2 = tipX - nx2 * hw + tx * hw, hy2 = tipY - ny2 * hw + ty * hw;
-          x.beginPath();
-          x.moveTo(tailX, tailY);
-          x.lineTo(tipX, tipY);
-          x.stroke();
-          x.beginPath();
-          x.moveTo(tipX, tipY);
-          x.lineTo(hx1, hy1);
-          x.lineTo(hx2, hy2);
-          x.closePath();
-          x.fill();
-        }
-        // Punto central
-        x.shadowBlur = 20;
-        x.fillStyle = 'rgba(64,208,192,0.95)';
-        x.beginPath(); x.arc(0, 0, 3.5, 0, Math.PI * 2); x.fill();
-        // Ring difuso exterior
-        x.globalAlpha = 0.3;
-        x.beginPath(); x.arc(0, 0, arrowLen + 4, 0, Math.PI * 2); x.stroke();
-        x.globalAlpha = 1;
-        break;
-      }
-      case 'shield': {
-        x.lineWidth = 2;
-        x.beginPath(); x.arc(0, 0, pulse, 0, Math.PI * 2); x.stroke();
-        // segundo anillo más tenue
-        x.globalAlpha = 0.35;
-        x.beginPath(); x.arc(0, 0, pulse + 5, 0, Math.PI * 2); x.stroke();
-        x.globalAlpha = 1;
-        break;
-      }
-      case 'aim': {
-        x.beginPath();
-        x.arc(0, 0, pulse * 0.7, 0, Math.PI * 2); x.stroke();
-        x.beginPath();
-        x.moveTo(-pulse, 0); x.lineTo(pulse, 0);
-        x.moveTo(0, -pulse); x.lineTo(0, pulse);
-        x.stroke();
-        break;
-      }
-      case 'slow': {
-        // Reloj de arena (hourglass)
-        const hs = pulse * 0.7;
-        x.beginPath();
-        x.moveTo(-hs, -hs); x.lineTo(hs, -hs); x.lineTo(-hs, hs); x.lineTo(hs, hs); x.closePath();
-        x.stroke();
-        // Punto central
-        x.beginPath(); x.arc(0, 0, 2.5, 0, Math.PI * 2); x.fill();
-        break;
-      }
-    }
-
-    x.shadowBlur = 0;
-    x.restore();
-  }
-
-  // ── Trail ─────────────────────────────────────────────────────────────────
-  private drawTrail() {
-    const x = this.ctx, tr = this.trail;
-    x.save();
-    x.lineCap = 'round';
-    for (let i = 1; i < tr.length; i++) {
-      const prog = i / tr.length;
-      // violeta → cyan gradient
-      const r = Math.round(160 - prog * 96);   // 160→64
-      const g = Math.round(80  + prog * 152);  // 80→232
-      const b = Math.round(255 - prog * 55);   // 255→200
-      const a = prog * 0.75;
-      x.shadowColor = `rgb(${r},${g},${b})`;
-      x.shadowBlur = 8 * prog;
-      x.strokeStyle = `rgba(${r},${g},${b},${a})`;
-      x.lineWidth = 1 + prog * 6;
-      x.beginPath();
-      x.moveTo(tr[i - 1]!.x, tr[i - 1]!.y);
-      x.lineTo(tr[i]!.x, tr[i]!.y);
-      x.stroke();
-    }
-    x.shadowBlur = 0;
-    x.restore();
-  }
-
-  // ── Nave ──────────────────────────────────────────────────────────────────
-  private drawShip(s: GameState, p: { x: number; y: number }) {
-    const x = this.ctx, R = s.rules.shipR;
-
-    // Glow blanco neón
-    x.shadowColor = 'rgba(255,255,255,0.9)';
-    x.shadowBlur = 16;
-    x.fillStyle = '#e8e0ff';  // blanco levemente violáceo
-    x.beginPath(); x.arc(p.x, p.y, R, 0, Math.PI * 2); x.fill();
-
-    // Punto interior violeta
-    x.shadowBlur = 0;
-    x.fillStyle = '#a060ff';
-    x.beginPath(); x.arc(p.x, p.y, R * 0.38, 0, Math.PI * 2); x.fill();
-
-    // Shield bubble
-    if (s.shield) {
-      x.shadowColor = COL.cielo; x.shadowBlur = 12;
-      x.strokeStyle = COL.cielo; x.lineWidth = 2;
-      x.globalAlpha = 0.7;
-      x.beginPath(); x.arc(p.x, p.y, 14 + Math.sin(this.t * 6), 0, Math.PI * 2); x.stroke();
-      x.globalAlpha = 1;
-      x.shadowBlur = 0;
-    }
-    x.lineWidth = 1;
-  }
-
-  // ── FX flotantes ──────────────────────────────────────────────────────────
-  private drawFx(dtS: number) {
-    const x = this.ctx;
-    for (const e of this.fx) {
-      e.life -= dtS * 1.2;
-      const a = Math.max(0, Math.min(1, e.life)), g = 1 - a;
-      x.globalAlpha = a;
-      x.shadowColor = e.c; x.shadowBlur = 10;
-      if (e.ring) { x.strokeStyle = e.c; x.lineWidth = 1.5; x.beginPath(); x.arc(e.x, e.y, 20 + g * 40, 0, Math.PI * 2); x.stroke(); }
-      if (e.txt) { x.fillStyle = e.c; x.font = `700 14px ${FONT}`; x.textAlign = 'center'; x.fillText(e.txt, e.x, e.y - 34 - g * 20); }
-    }
-    x.globalAlpha = 1;
-    x.shadowBlur = 0;
-    x.lineWidth = 1;
-    this.fx = this.fx.filter(e => e.life > 0);
-  }
-
-  private visible(s: GameState): PNode[] {
-    const out = [...this.visited.filter(n => n !== s.cur), s.cur];
-    let lvl = [s.cur];
-    for (let d = 0; d < s.rules.reach; d++) {
-      const nx: PNode[] = [];
-      for (const n of lvl) for (const c of kids(n, s.rules)) { nx.push(c); out.push(c); }
-      lvl = nx;
-    }
-    return out;
+  /** Degradé del fondo (tono opuesto al de los bloques) con rayas diagonales que suben con la cámara. */
+  private background(s: GameState) {
+    const c = this.ctx, W = this.W, H = this.H;
+    const h = (s.hue + 180 + s.floor * 2) % 360;
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `hsl(${h} 32% 26%)`);
+    g.addColorStop(1, `hsl(${(h + 30) % 360} 30% 12%)`);
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.035)';
+    c.lineWidth = 22 * this.k;
+    const step = 64 * this.k;
+    const off = ((-this.camY * this.k * 0.5) % step + step) % step;
+    c.beginPath();
+    for (let x = -H; x < W + H; x += step) { c.moveTo(x + off, 0); c.lineTo(x + off + H, H); }
+    c.stroke();
+    c.restore();
   }
 }

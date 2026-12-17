@@ -3,15 +3,15 @@
  * El toque se guarda y se aplica en el próximo tick, igual que en el replay
  * del servidor: tick N → tap() → step(). Solo se anotan los toques con efecto.
  */
-import { label, makeRules, newGame, RULES, resultOf, step, tap, type GameState, type Result } from '../rules/index.ts';
+import { compareResults, newGame, RULES, resultOf, step, tap, type GameState, type Result } from '../rules/index.ts';
 import { API_URL, haptic, initTelegram, readTestMode, storage, tg } from './env.ts';
 import { dailyAvailable, type DailyState, finishDaily, startDaily } from './api.ts';
 import { makeTracker } from './track.ts';
 import { makeSocial } from './social.ts';
-import { PU_STYLE, Renderer } from './render.ts';
+import { Renderer } from './render.ts';
 import { runSelftest } from './selftest.ts';
 import { Sound } from './audio.ts';
-import { countdownBeep, cuesFor, musicIntensity } from './cues.ts';
+import { cuesFor, musicIntensity } from './cues.ts';
 import { planTutorial, type TutorialPlan, TutorialRun } from './tutorial.ts';
 import { advance, START_ACC } from './clock.ts';
 import { FrameStats, gpuName } from './framestats.ts';
@@ -21,13 +21,13 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 initTelegram();
 const mode = readTestMode();
 const store = storage();
-const rules = mode.roundS !== null ? makeRules({ roundS: mode.roundS }) : RULES;
+const rules = RULES;
 const renderer = new Renderer($<HTMLCanvasElement>('c'));
 const track = makeTracker(mode);
 const sound = new Sound(store);
 const social = makeSocial(store);
 
-type Phase = 'menu' | 'loading' | 'tutorial' | 'playing' | 'paused' | 'result';
+type Phase = 'menu' | 'loading' | 'tutorial' | 'playing' | 'ending' | 'paused' | 'result';
 let phase: Phase = 'menu';
 let s: GameState = newGame(mode.seed ?? 7, rules, true);
 let taps: number[] = [];
@@ -38,6 +38,7 @@ renderer.reset(s);
 
 const DT = 1 / rules.tickHz;
 const PAUSE_GAP_S = 1; // DEC-039: un salto de más de 1 s pausa sin descontar
+const END_DELAY_MS = 900;
 let acc = START_ACC(DT), last = performance.now();
 let fps = 0, fpsMin = 999, frames = 0, fpsT = 0;
 const frameStats = new FrameStats();
@@ -67,7 +68,7 @@ function begin(seed: number) {
 
 async function beginDaily() {
   if (!dailyAvailable(mode)) {
-    $('m-note').textContent = mode.noRecord ? 'No Daily in test runs (seed or round).' : 'Open Orbit Hop from Telegram to play the Daily.';
+    $('m-note').textContent = mode.noRecord ? 'No Daily in test runs (seed).' : 'Open Slice Stack from Telegram to play the Daily.';
     return;
   }
   if (maybeTutorial(() => { void beginDaily(); })) return;
@@ -104,7 +105,7 @@ let tut: TutorialRun | null = null;
 let afterTut: (() => void) | null = null;
 let plan: TutorialPlan | null | undefined;
 /** se muestra antes de la primera partida: si no hay marca en el teléfono ni en el servidor */
-let tutorialSeen = mode.tutorial ? false : !!store.get<boolean>('oh.tutorial');
+let tutorialSeen = mode.tutorial ? false : !!store.get<boolean>('ss.tutorial');
 if (!mode.tutorial && track.on) void track.tutorialDone().then(d => { if (d) tutorialSeen = true; });
 let forceTut = mode.tutorial;
 
@@ -133,7 +134,7 @@ function endTutorial(skipped: boolean) {
   $('hud').hidden = false;
   if (!tutorialSeen) {
     tutorialSeen = true;
-    store.set('oh.tutorial', true);
+    store.set('ss.tutorial', true);
     track.tutorial(skipped ? 'tutorial_skip' : 'tutorial_done');
   }
   const next = afterTut;
@@ -158,7 +159,7 @@ function setDaily(st: DailyState | null) {
   if (!st) { b.disabled = false; b.textContent = 'Daily'; return; }
   b.disabled = st.attemptsLeft <= 0;
   b.textContent = st.attemptsLeft > 0 ? `Daily · ${st.attemptsLeft} left` : 'Daily · back tomorrow';
-  const best = st.best ? `Today: planet ${st.best.label ?? st.best.planet}${st.rank ? ` · #${st.rank} of ${st.players}` : ''}` : '';
+  const best = st.best ? `Today: ${st.best.floor} floors${st.rank ? ` · #${st.rank} of ${st.players}` : ''}` : '';
   $('m-daily').textContent = best;
 }
 
@@ -183,8 +184,8 @@ async function finish() {
   again.disabled = menu.disabled = true;
   setTimeout(() => { again.disabled = menu.disabled = false; }, 800);
 
-  $('r-planet').textContent = `Planet ${r.label}`;
-  $('r-line').textContent = `${r.score} pts · ${r.perfects} perfect · ${r.taps} taps`;
+  $('r-floor').textContent = `${r.floor} ${r.floor === 1 ? 'floor' : 'floors'}`;
+  $('r-line').textContent = `${r.perfects} perfect · best streak ${r.bestStreak}`;
   $('r-mode').textContent = daily ? `Daily ${daily.day}` : mode.noRecord ? 'Test run (no record)' : 'Practice';
   $('r-best').textContent = '';
   social.hideResult();
@@ -197,7 +198,7 @@ async function finish() {
       if (out.ok && out.daily) {
         const d = out.daily;
         const friends = social.onDailyResult(out);
-        $('r-best').textContent = `Score confirmed ✓${d.rank ? ` · #${d.rank} of ${d.players} today` : ''}${friends}${out.improved ? '' : d.best ? ` · best planet ${d.best.label ?? d.best.planet}` : ''}`;
+        $('r-best').textContent = `Score confirmed ✓${d.rank ? ` · #${d.rank} of ${d.players} today` : ''}${friends}${out.improved ? '' : d.best ? ` · best today ${d.best.floor} floors` : ''}`;
         setDaily(d);
       } else {
         $('r-best').textContent = out.ok ? 'Score confirmed ✓' : `Score not accepted (${out.reason})`;
@@ -213,11 +214,11 @@ async function finish() {
 }
 
 function savePracticeBest(r: Result) {
-  const best = store.get<{ planet: number; score: number; label: string }>('oh.best');
-  const better = !best || r.planet > best.planet || (r.planet === best.planet && r.score > best.score);
-  if (better) store.set('oh.best', { planet: r.planet, score: r.score, label: r.label });
+  const best = store.get<{ floor: number; perfects: number }>('ss.best');
+  const better = !best || compareResults(r, best) < 0;
+  if (better) store.set('ss.best', { floor: r.floor, perfects: r.perfects });
   const b = better ? r : best!;
-  $('r-best').textContent = better && best ? 'New best!' : `Best: planet ${b.label} · ${b.score} pts`;
+  $('r-best').textContent = better && best ? 'New best!' : `Best: ${b.floor} floors`;
 }
 
 // ---- entrada ------------------------------------------------------------
@@ -297,17 +298,15 @@ function frame(now: number) {
       if (pendingTap) {
         pendingTap = false;
         const t = s.tick;
-        if (tap(s)) { taps.push(t); haptic('tap'); }
+        if (tap(s)) taps.push(t);
       }
-      const before = s.ticksLeft;
       step(s);
-      const beep = countdownBeep(before, s.ticksLeft, rules.tickHz);
-      if (beep !== null) sound.beep(beep);
       drainEvents();
     }
     if (mode.test) frameStats.record(d * 1000, adv.steps);
-    sound.setIntensity(musicIntensity(s.ticksLeft, rules.tickHz));
-    if (s.ended) void finish();
+    sound.setIntensity(musicIntensity(s.floor));
+    // deja ver caer el último bloque antes del resultado
+    if (s.ended) { phase = 'ending'; setTimeout(() => { void finish(); }, END_DELAY_MS); }
     meter(d);
   }
   renderer.draw(s, Math.min(d, 0.1));
@@ -318,11 +317,11 @@ function drainEvents() {
   const evs = s.events!;
   if (!evs.length) return;
   for (const e of evs) {
-    if (e.type === 'capture') haptic(e.perfect ? 'good' : 'tap');
+    if (e.type === 'place') haptic(e.perfect ? 'good' : 'tap');
     else if (e.type === 'miss') haptic('bad');
   }
-  for (const c of cuesFor(evs, s.combo)) sound.play(c);
-  renderer.onEvents(evs);
+  for (const c of cuesFor(evs)) sound.play(c);
+  renderer.onEvents(evs, s);
   evs.length = 0;
 }
 
@@ -337,20 +336,12 @@ function meter(d: number) {
   }
 }
 
-const H = { pl: $('h-pl'), sc: $('h-sc'), cb: $('h-cb'), tm: $('h-tm'), pu: $('pu'), ms: $('ms') };
+const H = { sc: $('h-sc'), st: $('h-st'), ms: $('ms') };
 function hud() {
-  H.pl.textContent = label(s.cur);
-  H.sc.textContent = String(s.score);
-  H.cb.textContent = `x${s.combo}`;
-  H.tm.textContent = (s.ticksLeft / rules.tickHz).toFixed(1);
-  const pu: string[] = [];
-  if (s.grav > 0) pu.push(`${PU_STYLE.grav.icon}${s.grav}`);
-  if (s.shield) pu.push(PU_STYLE.shield.icon);
-  if (s.aim > 0) pu.push(`${PU_STYLE.aim.icon}${s.aim}`);
-  if (s.slowLeft > 0) pu.push(PU_STYLE.slow.icon);
-  H.pu.textContent = pu.join('  ');
+  H.sc.textContent = String(s.floor);
+  H.st.textContent = s.streak >= 2 ? `PERFECT x${s.streak}` : '';
   if (mode.test) {
-    H.ms.textContent = `fps ${fps.toFixed(0)} · min ${fpsMin === 999 ? '—' : fpsMin.toFixed(0)} · seed ${s.seed} · tick ${s.tick} · taps ${taps.length} · ${s.checksum.toString(16)}${mode.roundS ? ` · round ${mode.roundS}s` : ''}`;
+    H.ms.textContent = `fps ${fps.toFixed(0)} · min ${fpsMin === 999 ? '—' : fpsMin.toFixed(0)} · seed ${s.seed} · tick ${s.tick} · taps ${taps.length} · speed ${s.speed.toFixed(0)} · w ${s.top.w.toFixed(0)} · ${s.checksum.toString(16)}`;
     const f = frameStats.summary(), cv = $<HTMLCanvasElement>('c');
     H.ms.textContent += ` · ${f.hz}Hz · slow ${f.slow} · worst ${f.worstMs}ms · uneven ${f.uneven} · ${cv.width}x${cv.height}@${devicePixelRatio} · ${gpu}`;
   }
@@ -358,7 +349,7 @@ function hud() {
 
 // Gancho para pruebas automáticas (solo en modo de prueba).
 if (mode.test) {
-  (globalThis as unknown as { __oh: unknown }).__oh = {
+  (globalThis as unknown as { __ss: unknown }).__ss = {
     get s() { return s; }, get taps() { return taps; }, get phase() { return phase; },
     press() { if (phase === 'playing') pendingTap = true; },
     sound,

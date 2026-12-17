@@ -10,7 +10,7 @@ import { tg } from './env.ts';
 interface Store { get<T>(k: string): T | null; set(k: string, v: unknown): void }
 type Where = 'm' | 'r';
 type Tab = 'friends' | 'world';
-const ASKED_WRITE = 'oh.askedWrite';
+const ASKED_WRITE = 'ss.askedWrite';
 /** si el servidor no arma la tarjeta en este tiempo, se usa el link simple */
 const SHARE_TIMEOUT_MS = 3000;
 
@@ -18,7 +18,7 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElem
 const hasOthers = (b: Boards) => b.friends.some(r => !r.me);
 
 export function makeSocial(store: Store) {
-  const me = { name: '', refCode: '', label: '', canWrite: false, alertsOn: true };
+  const me = { name: '', refCode: '', floor: 0, canWrite: false, alertsOn: true };
   const boards: Record<Where, Boards | null> = { m: null, r: null };
   let tab: Tab = 'friends';
 
@@ -68,12 +68,12 @@ export function makeSocial(store: Store) {
         if (out.ok && out.id) { w.shareMessage(out.id); return; }
       } catch { /* respaldo */ }
     }
-    const url = fallbackShareUrl(gameLink(me.refCode || undefined), cardText(me.name, me.label));
+    const url = fallbackShareUrl(gameLink(me.refCode || undefined), cardText(me.name, me.floor));
     if (w?.openTelegramLink) w.openTelegramLink(url); else open(url, '_blank');
   }
 
   function story() {
-    try { tg()?.shareToStory?.(STORY_IMAGE, { text: storyText(me.label) }); } catch { /* nada */ }
+    try { tg()?.shareToStory?.(STORY_IMAGE, { text: storyText(me.floor) }); } catch { /* nada */ }
   }
 
   const alertsLink = el('l-alerts');
@@ -94,12 +94,12 @@ export function makeSocial(store: Store) {
       me.canWrite = !!s.canWrite || tg()?.initDataUnsafe?.user?.allows_write_to_pm === true;
       me.alertsOn = s.alertsOn !== false;
       const best = s.daily?.best;
-      if (best) me.label = best.label ?? String(best.planet);
+      if (best) me.floor = best.floor;
       alertsLink.hidden = false; alertsLabel();
       if (s.challenger) {
         const c = s.challenger;
         const banner = el('m-banner');
-        banner.textContent = bannerText(c.name, c.planet > 0 ? (c.label ?? String(c.planet)) : null);
+        banner.textContent = bannerText(c.name, c.floor > 0 ? c.floor : null);
         banner.hidden = false;
         el('b-daily').classList.add('hot');
       }
@@ -109,7 +109,7 @@ export function makeSocial(store: Store) {
     onDailyResult(out: FinishOut): string {
       if (!out.boards) return '';
       const best = out.daily?.best;
-      if (best) me.label = best.label ?? String(best.planet);
+      if (best) me.floor = best.floor;
       boards.r = boards.m = out.boards;
       render('r'); render('m');
       el('b-challenge').hidden = false;

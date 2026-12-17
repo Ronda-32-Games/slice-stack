@@ -46,7 +46,7 @@ export class Sound {
   enabled: boolean;
 
   constructor(private store: Store) {
-    this.enabled = store.get<boolean>('oh.sound') ?? true;
+    this.enabled = store.get<boolean>('ss.sound') ?? true;
   }
 
   /** Call from a tap: creates or resumes the audio context. */
@@ -79,7 +79,7 @@ export class Sound {
 
   setEnabled(on: boolean) {
     this.enabled = on;
-    this.store.set('oh.sound', on);
+    this.store.set('ss.sound', on);
     if (this.ctx) this.master.gain.setTargetAtTime(on ? 0.8 : 0, this.ctx.currentTime, 0.05);
     if (on) this.unlock();
   }
@@ -270,7 +270,6 @@ export class Sound {
     if (t === null) return;
     const out = this.sfx, n = c.note ?? 440;
     switch (c.cue) {
-      case 'launch': this.tone('sine', this.vary(320), t, 0.1, 0.16, out, 660); break;
       case 'land':
         this.tone('triangle', n * 2, t, 0.28, 0.24, out);
         this.tone('sine', n, t, 0.2, 0.12, out);
@@ -280,10 +279,6 @@ export class Sound {
         this.tone('sine', n * 4, t + 0.05, 0.22, 0.09, out);
         this.tone('sine', n * 6, t + 0.1, 0.2, 0.06, out);
         break;
-      case 'skip':
-        this.tone('triangle', n * 2, t, 0.22, 0.22, out);
-        this.tone('triangle', n * 3, t + 0.07, 0.3, 0.18, out);
-        break;
       case 'boom':
         this.noiseHit(t, 'lowpass', 1400, 0.45, 0.4, out, 120);
         this.tone('sine', 110, t, 0.4, 0.32, out, 38);
@@ -292,10 +287,6 @@ export class Sound {
       case 'crash': this.noiseHit(t, 'bandpass', this.vary(2600), 0.16, 0.3, out); break;
       case 'powerup':
         [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone('triangle', f, t + i * 0.05, 0.16, 0.11, out));
-        break;
-      case 'time':
-        this.tone('sine', 880, t, 0.08, 0.12, out);
-        this.tone('sine', 1320, t + 0.08, 0.12, 0.12, out);
         break;
       case 'fanfare':
         [523.25, 659.25, 783.99].forEach((f, i) => this.tone('sawtooth', f, t + i * 0.09, 0.16, 0.07, out));
@@ -307,12 +298,6 @@ export class Sound {
         [440, 329.63, 261.63, 220].forEach((f, i) => this.tone('triangle', f, t + i * 0.12, 0.5, 0.15, out));
         break;
     }
-  }
-
-  /** Clock tick in the last seconds; higher pitch on the final one. */
-  beep(secondsLeft: number) {
-    const t = this.ready();
-    if (t !== null) this.tone('sine', secondsLeft === 1 ? 1320 : 990, t, 0.09, 0.11, this.sfx);
   }
 
   /** Short click for buttons. */

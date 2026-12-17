@@ -13,7 +13,7 @@ export function trackingOn(mode: TestMode): boolean {
   return API_URL !== '' && !!tg()?.initData && !mode.test;
 }
 
-/** Daily: dentro de Telegram y con servidor; con seed o round no (no hay récord, DEC-038). */
+/** Daily: dentro de Telegram y con servidor; con seed no (no hay récord, DEC-038). */
 export function dailyAvailable(mode: TestMode): boolean {
   return API_URL !== '' && !!tg()?.initData && !mode.noRecord;
 }
@@ -26,8 +26,8 @@ async function post<T>(path: string, body: Record<string, unknown> = {}, keepali
   return await res.json() as T;
 }
 
-export interface DailyState { day: string; attemptsAllowed: number; attemptsUsed: number; attemptsLeft: number; best: { planet: number; score: number; label: string | null } | null; rank: number | null; players: number; resetsInMs: number }
-export interface Challenger { name: string; planet: number; label: string | null }
+export interface DailyState { day: string; attemptsAllowed: number; attemptsUsed: number; attemptsLeft: number; best: { floor: number; perfects: number } | null; rank: number | null; players: number; resetsInMs: number }
+export interface Challenger { name: string; floor: number }
 export interface SessionOut {
   ok: boolean; daily?: DailyState; tutorialDone?: boolean; reason?: string;
   user?: { name: string }; refCode?: string; alertsOn?: boolean; canWrite?: boolean; challenger?: Challenger | null; boards?: Boards;
@@ -46,7 +46,7 @@ export function startDaily(): Promise<DailyStart> {
 export interface FinishOut { ok: boolean; result?: Result; reason?: string; checksumMatch?: boolean | null; improved?: boolean; daily?: DailyState; boards?: Boards }
 
 export function finishDaily(token: string, taps: number[], r: Result): Promise<FinishOut> {
-  return post('/api/finish', { token, taps, claim: { score: r.score, planet: r.planet, checksum: r.checksum } });
+  return post('/api/finish', { token, taps, claim: { floor: r.floor, perfects: r.perfects, checksum: r.checksum } });
 }
 
 /** Tarjeta del desafío preparada por el servidor (savePreparedInlineMessage). */
@@ -59,7 +59,7 @@ export function setAlerts(body: { on?: boolean; canWrite?: true }): Promise<{ ok
 }
 
 export function sendPractice(seed: number, taps: number[], r: Result, wallMs: number): Promise<unknown> {
-  return post('/api/practice', { seed, taps, claim: { score: r.score, planet: r.planet, checksum: r.checksum }, wallMs });
+  return post('/api/practice', { seed, taps, claim: { floor: r.floor, perfects: r.perfects, checksum: r.checksum }, wallMs });
 }
 
 export function sendEvents(events: Record<string, number>, keepalive: boolean): Promise<unknown> {

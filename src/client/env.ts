@@ -38,7 +38,7 @@ export function initTelegram() {
   try {
     w.ready(); w.expand();
     w.disableVerticalSwipes?.();
-    w.setHeaderColor?.('#151A2D'); w.setBackgroundColor?.('#151A2D');
+    w.setHeaderColor?.('#2A1A1E'); w.setBackgroundColor?.('#2A1A1E');
   } catch { /* fuera de Telegram */ }
 }
 
@@ -55,17 +55,16 @@ export interface TestMode {
   /** muestra el panel ms */
   test: boolean;
   seed: number | null;
-  roundS: number | null;
   selftest: boolean;
-  /** con seed o round no se guarda récord (DEC-038) */
+  /** con seed no se guarda récord (DEC-038) */
   noRecord: boolean;
   /** muestra el tutorial fantasma aunque ya se haya visto (?tutorial o startapp=tutorial) */
   tutorial: boolean;
 }
 
 /**
- * Mismas llaves que Sum 32: ?test, ?seed=32, ?round=5, ?selftest en la dirección,
- * o startapp=test, test_seed32_round5, selftest desde Telegram.
+ * Mismas llaves que Sum 32: ?test, ?seed=32, ?selftest en la dirección,
+ * o startapp=test, test_seed32, selftest desde Telegram.
  */
 export function readTestMode(): TestMode {
   const q = new URLSearchParams(location.search);
@@ -77,12 +76,10 @@ export function readTestMode(): TestMode {
   };
   const num = (v: string | null) => (v !== null && /^\d+$/.test(v) ? Number(v) : null);
   const seed = num(q.get('seed')) ?? fromSp('seed');
-  const roundRaw = num(q.get('round')) ?? fromSp('round');
-  const roundS = roundRaw !== null ? Math.max(3, Math.min(600, roundRaw)) : null;
   const selftest = q.has('selftest') || parts.includes('selftest');
-  const test = q.has('test') || parts[0] === 'test' || seed !== null || roundS !== null || selftest;
+  const test = q.has('test') || parts[0] === 'test' || seed !== null || selftest;
   const tutorial = q.has('tutorial') || parts.includes('tutorial');
-  return { test, seed: seed !== null ? seed >>> 0 : null, roundS, selftest, noRecord: seed !== null || roundS !== null, tutorial };
+  return { test, seed: seed !== null ? seed >>> 0 : null, selftest, noRecord: seed !== null, tutorial };
 }
 
 export function storage() {
