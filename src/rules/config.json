@@ -1,0 +1,27 @@
+{
+  "rulesVersion": "ss-rules-1",
+  "tickHz": 60,
+
+  "fieldW": 720,
+  "fieldH": 1280,
+  "blockH": 56,
+  "baseW": 420,
+  "baseY": 1060,
+  "centerX": 360,
+  "travel": 380,
+
+  "startSpeed": 420,
+  "speedPerFloor": 11,
+  "maxSpeed": 950,
+  "speedJitter": 0.08,
+
+  "perfectTol": 10,
+  "streakToGrow": 3,
+  "growAmount": 14,
+  "goldEvery": 10,
+
+  "maxMinutes": 60,
+  "maxTaps": 3000,
+
+  "_origen": "Valores del build de Godot (SS_Web, stack_game.gd / block.gd): ancho 420, alto 56, recorrido ±380, velocidad 420 + 11 por piso hasta 950, perfecto a 10 px, crece 14 px desde el 3.er perfecto seguido, dorado cada 10."
+}
