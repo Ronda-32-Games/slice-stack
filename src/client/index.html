@@ -39,14 +39,19 @@ button.tab.on{background:var(--papel);color:var(--fondo)}
 .board pre{margin:8px 0 0;font:12px/1.6 var(--mono);text-align:left;display:inline-block;white-space:pre;max-height:28vh;overflow-y:auto;touch-action:pan-y}
 #r-story{font-size:13px;color:var(--papel);opacity:.8}
 #r-channel{display:block;margin-top:14px;font-size:13px;color:var(--menta)}
-#tut{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 120px) 16px calc(env(safe-area-inset-bottom,0px) + 40px);text-align:center}
-#tut .tag{font-size:10px;letter-spacing:.14em;opacity:.6;font-weight:700}
+#tut{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 120px) 16px calc(env(safe-area-inset-bottom,0px) + 40px);text-align:center;pointer-events:none}
+#tut .tag{font-size:26px;font-weight:900;letter-spacing:.08em;opacity:1}
 #tut-cap{margin:0 0 auto;padding-top:12px;max-width:28ch;font-size:18px;font-weight:800;line-height:1.35;min-height:3em;text-shadow:0 2px 12px rgba(0,0,0,.8)}
 #tut-finger{width:64px;height:64px;border-radius:50%;border:2px dashed rgba(255,255,255,.55);display:grid;place-items:center;transition:transform .15s,border-color .15s;opacity:.85}
 #tut-finger i{width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.35);transition:transform .15s,background .15s}
 #tut-finger.press{transform:scale(.88);border-color:var(--menta)}
 #tut-finger.press i{transform:scale(.8);background:var(--menta)}
 #tut-finger.flash{box-shadow:0 0 0 14px rgba(95,240,200,.18),0 0 24px rgba(95,240,200,.6)}
+#tut #tut-go{pointer-events:auto;margin-top:18px}
+#tut-go.ready{background:#5FF0C8;color:#111;outline:0;animation:tutpulse 1s ease-in-out infinite}
+@keyframes tutpulse{50%{transform:scale(1.07)}}
+#go{position:fixed;inset:0;display:grid;place-items:center;font-size:96px;font-weight:900;color:#5FF0C8;text-shadow:0 6px 24px rgba(0,0,0,.5);pointer-events:none;animation:gofade 1s ease-out forwards}
+@keyframes gofade{0%{transform:scale(.6);opacity:0}20%{transform:scale(1.1);opacity:1}70%{opacity:1}100%{transform:scale(1);opacity:0}}
 </style>
 </head>
 <body>
@@ -66,10 +71,12 @@ button.tab.on{background:var(--papel);color:var(--fondo)}
 </div>
 
 <div id="tut" hidden>
-  <div class="tag">HOW TO PLAY · TAP ANYWHERE TO SKIP</div>
+  <div class="tag">HOW TO PLAY</div>
   <p id="tut-cap"></p>
   <div id="tut-finger"><i></i></div>
+  <button id="tut-go" type="button" class="alt">Skip demo</button>
 </div>
+<div id="go" hidden>GO!</div>
 
 <div id="pause" class="ov" hidden><h1>Paused</h1><p>Tap to keep playing.</p></div>
 
