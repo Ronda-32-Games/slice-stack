@@ -3,6 +3,8 @@
  *
  * Graph: sfx ─────────────┐
  *        music → duck ────┼→ master → limiter → speakers
+ *        fx (echo + reverb) → music
+ * Music is synthwave chill at 92 BPM in A minor, so the tuned sfx stay in key.
  * The duck gain dips the music under big hits without touching the music volume.
  * Browsers only allow sound after a tap, so nothing plays until unlock().
  */
@@ -11,23 +13,23 @@ import { type Cue, riserBar, sectionAt } from './cues.ts';
 type Store = { get<T>(k: string): T | null; set(k: string, v: unknown): void };
 export type MusicMode = 'off' | 'menu' | 'play';
 
-const BPM = 112;
+const BPM = 92;               // laid-back synthwave tempo
 const STEP = 60 / BPM / 4;   // one 16th note in seconds
 const LOOKAHEAD = 0.12;      // schedule this far ahead (s)
-// A minor loop, one chord per bar: Am, F, C, G (Hz, low octave).
+// A minor synthwave loop, one chord per bar: Am7, Fmaj7, Cmaj7, G6 (Hz, low octave).
 const CHORDS = [
-  [110, 130.81, 164.81],
-  [87.31, 110, 130.81],
-  [130.81, 164.81, 196],
-  [98, 123.47, 146.83],
+  [110, 130.81, 164.81, 196],
+  [87.31, 110, 130.81, 164.81],
+  [130.81, 164.81, 196, 246.94],
+  [98, 123.47, 146.83, 164.81],
 ] as const;
-const ARP = [0, 1, 2, 1, 0, 2, 1, 2] as const;
-// Lead for the action section: one 8th-note phrase per chord (A minor pentatonic, 0 = rest).
+const ARP = [0, 1, 2, 3, 2, 1, 2, 3] as const;
+// Lead for the action section: slow notes, one per quarter (A minor pentatonic, 0 = hold/rest).
 const LEAD = [
-  [659.25, 0, 880, 0, 783.99, 659.25, 0, 587.33],
-  [523.25, 0, 587.33, 659.25, 0, 523.25, 440, 0],
-  [659.25, 0, 783.99, 0, 880, 783.99, 659.25, 0],
-  [587.33, 0, 659.25, 783.99, 0, 659.25, 587.33, 0],
+  [659.25, 0, 587.33, 523.25],
+  [523.25, 0, 0, 440],
+  [587.33, 0, 659.25, 783.99],
+  [659.25, 0, 0, 0],
 ] as const;
 
 export class Sound {
@@ -36,6 +38,8 @@ export class Sound {
   private sfx!: GainNode;
   private music!: GainNode;
   private duck!: GainNode;
+  /** effect send: a dotted-8th echo and a long reverb, both back into the music bus */
+  private fx!: GainNode;
   private noise!: AudioBuffer;
   private mode: MusicMode = 'off';
   private intensity: 1 | 2 = 1;
@@ -74,7 +78,37 @@ export class Sound {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.buildFx(ctx);
     this.applyMode();
+  }
+
+  private buildFx(ctx: AudioContext) {
+    this.fx = ctx.createGain();
+    // echo: dotted 8th with darkening repeats
+    const delay = ctx.createDelay(1); delay.delayTime.value = STEP * 3;
+    const fb = ctx.createGain(); fb.gain.value = 0.38;
+    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 2200;
+    const echo = ctx.createGain(); echo.gain.value = 0.45;
+    this.fx.connect(delay); delay.connect(tone); tone.connect(fb); fb.connect(delay); tone.connect(echo); echo.connect(this.music);
+    // reverb: decaying stereo noise, about 2.5 s
+    const len = Math.floor(ctx.sampleRate * 2.5);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
+    }
+    const verb = ctx.createConvolver(); verb.buffer = ir;
+    const wet = ctx.createGain(); wet.gain.value = 0.5;
+    this.fx.connect(verb); verb.connect(wet); wet.connect(this.music);
+  }
+
+  /** Voice output: dry to the music bus plus an effect send. */
+  private out(g: AudioNode, send = 0.5): void {
+    g.connect(this.music);
+    if (send > 0) {
+      const s = this.ctx!.createGain(); s.gain.value = send;
+      g.connect(s); s.connect(this.fx);
+    }
   }
 
   setEnabled(on: boolean) {
@@ -128,92 +162,133 @@ export class Sound {
     const sec = sectionAt(bar, mode, this.intensity);
     const inGame = mode === 'play';
     const action = sec === 'action', groove = sec === 'groove';
+    const root = ch[0]! / 2;
 
-    // pad: always; brighter in action
-    if (s === 0) for (const f of ch) this.pad(f * 2, t, STEP * 16, action ? 1800 : 900);
-    // arpeggio: 8ths, 16ths in action (an octave up)
-    if (s % 2 === 0 || action) {
-      const n = ARP[(action ? s : s >> 1) % ARP.length]!;
-      const oct = action ? 4 : s >= 8 ? 4 : 2;
-      this.tone('triangle', ch[n]! * oct, t, 0.13, inGame ? (action ? 0.04 : 0.05) : 0.035, this.music);
+    // pad: always, with a slow filter sweep across the bar; it opens up in action
+    if (s === 0) for (const f of ch) this.pad(f * 2, t, STEP * 16, action ? 2200 : groove ? 1500 : 1000);
+    // arpeggio through the echo: 8ths in the menu and chill, 16ths later
+    const arp16 = inGame && sec !== 'chill';
+    if (arp16 || s % 2 === 0) {
+      const n = ARP[(arp16 ? s : s >> 1) % ARP.length]!;
+      this.pluck(ch[n]! * 4, t, inGame ? (action ? 0.05 : 0.045) : 0.04);
     }
+    // sub: one long note per bar in the menu and chill
+    if (sec === 'chill' && s === 0) this.sub(root, t, STEP * 15);
     if (!inGame) return;
 
-    // drums
-    const kick = action ? s % 4 === 0 : groove ? s === 0 || s === 8 || s === 11 : s === 0;
-    if (kick) this.kick(t, action ? 0.4 : 0.3);
-    if ((groove || action) && (s === 4 || s === 12)) this.clap(t);
-    if (groove && s % 4 === 2) this.hat(t, 0.035);
-    if (action) this.hat(t, s % 2 === 0 ? 0.03 : 0.05);
+    // drums: kick on 1 and 3, big reverb snare on 2 and 4
+    if (sec !== 'chill' && (s === 0 || s === 8)) this.kick(t, action ? 0.38 : 0.32);
+    if (sec === 'chill' && s === 0) this.kick(t, 0.2);
+    if ((groove || action) && (s === 4 || s === 12)) this.snare(t);
+    if (groove && s % 4 === 2) this.hat(t, 0.03);
+    if (action && s % 2 === 0) this.hat(t, s % 4 === 2 ? 0.045 : 0.025);
     if (action && s === 0 && sectionAt(bar - 1, mode, this.intensity) !== 'action') this.crashCymbal(t);
 
-    // bass
-    const root = ch[0]! / 2;
-    if (sec === 'chill' && s === 0) this.tone('sine', root, t, 0.5, 0.2, this.music);
-    if (groove && [0, 3, 6, 8, 10, 14].includes(s)) this.tone('sine', s === 6 || s === 14 ? root * 1.5 : root, t, 0.2, 0.24, this.music);
-    if (action && s % 2 === 0) this.bass(s % 4 === 2 ? root * 2 : root, t);
+    // pulsing 8th-note bass, octave jumps in action
+    if ((groove || action) && s % 2 === 0) this.bass(action && s % 4 === 2 ? root * 2 : root, t);
 
-    // lead
-    if (action && s % 2 === 0) {
-      const f = LEAD[bar % 4]![s >> 1]!;
-      if (f) this.lead(f, t);
+    // lead: long soft notes
+    if (action && s % 4 === 0) {
+      const f = LEAD[bar % 4]![s >> 2]!;
+      if (f) this.lead(f, t, STEP * 7);
     }
 
     // build-up into the action
     if (riserBar(bar, mode) && this.intensity === 1) {
       if (s === 0) this.riser(t, STEP * 16);
-      if (s >= 12) this.clap(t, 0.12 + (s - 12) * 0.04);
+      if (s >= 12 && s % 2 === 0) this.snare(t, 0.08 + (s - 12) * 0.025);
     }
   }
 
   private bass(f: number, t: number) {
     const ctx = this.ctx!;
-    const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-    o.type = 'sawtooth'; o.frequency.value = f;
-    lp.type = 'lowpass'; lp.frequency.setValueAtTime(900, t); lp.frequency.exponentialRampToValueAtTime(200, t + 0.15);
-    g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-    o.connect(lp); lp.connect(g); g.connect(this.music); o.start(t); o.stop(t + 0.2);
+    const g = ctx.createGain(), lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.Q.value = 4;
+    lp.frequency.setValueAtTime(1100, t); lp.frequency.exponentialRampToValueAtTime(260, t + STEP * 1.6);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.14, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t + STEP * 1.9);
+    for (const det of [-8, 8]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = det;
+      o.connect(lp); o.start(t); o.stop(t + STEP * 2);
+    }
+    lp.connect(g); this.out(g, 0);
   }
 
-  private lead(f: number, t: number) {
+  private sub(f: number, t: number, len: number) {
     const ctx = this.ctx!;
-    const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-    o.type = 'square'; o.frequency.value = f;
-    lp.type = 'lowpass'; lp.frequency.value = 2400;
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.045, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, t + STEP * 2.2);
-    o.connect(lp); lp.connect(g); g.connect(this.music); o.start(t); o.stop(t + STEP * 2.3);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.08);
+    g.gain.setValueAtTime(0.18, t + len - 0.2); g.gain.linearRampToValueAtTime(0, t + len);
+    o.connect(g); this.out(g, 0); o.start(t); o.stop(t + len + 0.05);
   }
 
-  private clap(t: number, vol = 0.18) {
-    this.noiseHit(t, 'bandpass', 1800, 0.12, vol, this.music);
-    this.tone('triangle', 190, t, 0.06, vol * 0.4, this.music);
+  /** Soft bell-like pluck: triangle plus a quiet sine an octave up, sent to the echo. */
+  private pluck(f: number, t: number, vol: number) {
+    const ctx = this.ctx!;
+    const g = ctx.createGain(), lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(3200, t); lp.frequency.exponentialRampToValueAtTime(900, t + 0.25);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.32);
+    const a = ctx.createOscillator(); a.type = 'triangle'; a.frequency.value = f;
+    const b = ctx.createOscillator(); b.type = 'sine'; b.frequency.value = f * 2;
+    const bg = ctx.createGain(); bg.gain.value = 0.3;
+    a.connect(lp); b.connect(bg); bg.connect(lp); lp.connect(g); this.out(g, 0.8);
+    a.start(t); b.start(t); a.stop(t + 0.35); b.stop(t + 0.35);
   }
 
-  private crashCymbal(t: number) { this.noiseHit(t, 'highpass', 5000, 1.1, 0.12, this.music); }
+  /** Mellow detuned saw lead with a slow vibrato. */
+  private lead(f: number, t: number, len: number) {
+    const ctx = this.ctx!;
+    const g = ctx.createGain(), lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 1600;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.04, t + 0.06);
+    g.gain.setValueAtTime(0.04, t + len * 0.6); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    const vib = ctx.createOscillator(), vg = ctx.createGain();
+    vib.frequency.value = 5; vg.gain.value = 6; vib.connect(vg);
+    for (const det of [-7, 7]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = det;
+      vg.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + len + 0.05);
+    }
+    vib.start(t); vib.stop(t + len + 0.05);
+    lp.connect(g); this.out(g, 0.7);
+  }
+
+  /** 80s snare: noise burst plus a short tone, mostly heard through the reverb. */
+  private snare(t: number, vol = 0.16) {
+    const ctx = this.ctx!;
+    const g = ctx.createGain(); g.gain.value = 1; this.out(g, 1.1);
+    this.noiseHit(t, 'bandpass', 1600, 0.22, vol, g);
+    this.tone('triangle', 200, t, 0.08, vol * 0.5, g);
+  }
+
+  private crashCymbal(t: number) { this.noiseHit(t, 'highpass', 5000, 1.4, 0.08, this.music); }
 
   private riser(t: number, len: number) {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
     const hp = ctx.createBiquadFilter(); hp.type = 'bandpass'; hp.Q.value = 2;
-    hp.frequency.setValueAtTime(400, t); hp.frequency.exponentialRampToValueAtTime(7000, t + len);
+    hp.frequency.setValueAtTime(400, t); hp.frequency.exponentialRampToValueAtTime(6000, t + len);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.12, t + len);
-    src.connect(hp); hp.connect(g); g.connect(this.music); src.start(t); src.stop(t + len);
+    g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.07, t + len);
+    src.connect(hp); hp.connect(g); this.out(g, 0.6); src.start(t); src.stop(t + len);
   }
 
-  private pad(f: number, t: number, len: number, cutoff = 900) {
+  private pad(f: number, t: number, len: number, cutoff = 1000) {
     const ctx = this.ctx!;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cutoff;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 2;
+    lp.frequency.setValueAtTime(cutoff * 0.45, t);
+    lp.frequency.linearRampToValueAtTime(cutoff, t + len * 0.5);
+    lp.frequency.linearRampToValueAtTime(cutoff * 0.45, t + len);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.045, t + 0.4);
-    g.gain.setValueAtTime(0.045, t + len - 0.3);
-    g.gain.linearRampToValueAtTime(0, t + len);
-    lp.connect(g); g.connect(this.music);
-    for (const det of [-6, 6]) {
+    g.gain.linearRampToValueAtTime(0.032, t + 0.5);
+    g.gain.setValueAtTime(0.032, t + len - 0.3);
+    g.gain.linearRampToValueAtTime(0, t + len + 0.2);
+    lp.connect(g); this.out(g, 0.6);
+    for (const det of [-10, 0, 10]) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = det;
-      o.connect(lp); o.start(t); o.stop(t + len + 0.05);
+      o.connect(lp); o.start(t); o.stop(t + len + 0.25);
     }
   }
 

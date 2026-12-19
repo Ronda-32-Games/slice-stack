@@ -36,7 +36,7 @@ export function cuesFor(evs: readonly SimEvent[]): Cue[] {
 
 export type Section = 'chill' | 'groove' | 'action';
 
-/** Song form in a match, one entry per bar (24 bars ≈ 51 s at 112 BPM), then it loops. */
+/** Song form in a match, one entry per bar (24 bars ≈ 63 s at 92 BPM), then it loops. */
 const FORM: readonly Section[] = [
   ...Array<Section>(4).fill('chill'),
   ...Array<Section>(8).fill('groove'),

@@ -196,7 +196,7 @@ async function finish() {
   setTimeout(() => { again.disabled = menu.disabled = false; }, 800);
 
   $('r-floor').textContent = `${r.floor} ${r.floor === 1 ? 'floor' : 'floors'}`;
-  $('r-line').textContent = `${r.perfects} perfect · best streak ${r.bestStreak}`;
+  $('r-line').replaceChildren(stat(r.perfects, r.perfects === 1 ? 'perfect' : 'perfects'), stat(r.bestStreak, 'best streak'));
   $('r-mode').textContent = daily ? `Daily ${daily.day}` : mode.noRecord ? 'Test run (no record)' : 'Practice';
   $('r-best').textContent = '';
   social.hideResult();
@@ -209,7 +209,12 @@ async function finish() {
       if (out.ok && out.daily) {
         const d = out.daily;
         const friends = social.onDailyResult(out);
-        $('r-best').textContent = `Score confirmed ✓${d.rank ? ` · #${d.rank} of ${d.players} today` : ''}${friends}${out.improved ? '' : d.best ? ` · best today ${d.best.floor} floors` : ''}`;
+        // one fact per line: the result screen stays readable on a phone
+        $('r-best').textContent = [
+          'Score confirmed ✓',
+          d.rank ? `#${d.rank} of ${d.players} today${friends}` : friends.replace(/^ · /, ''),
+          out.improved || !d.best ? '' : `Best today: ${d.best.floor} floors`,
+        ].filter(Boolean).join('\n');
         setDaily(d);
       } else {
         $('r-best').textContent = out.ok ? 'Score confirmed ✓' : `Score not accepted (${out.reason})`;
@@ -222,6 +227,15 @@ async function finish() {
     if (!mode.noRecord) savePracticeBest(r);
     track.practice(s.seed, taps.slice(), r, Date.now() - startedAt);
   }
+}
+
+/** One result chip: a big number over a short label. */
+function stat(n: number, label: string): HTMLElement {
+  const box = document.createElement('div');
+  const big = document.createElement('b'); big.textContent = String(n);
+  const sm = document.createElement('span'); sm.textContent = label;
+  box.append(big, sm);
+  return box;
 }
 
 function savePracticeBest(r: Result) {

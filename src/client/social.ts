@@ -4,7 +4,7 @@
  * Si algo de Telegram falta o falla, se cae al link simple sin mostrar error.
  */
 import { type FinishOut, prepareShare, type SessionOut, setAlerts } from './api.ts';
-import { bannerText, boardLines, type Boards, cardText, fallbackShareUrl, gameLink, STORY_IMAGE, storyText, withTimeout } from './challenge.ts';
+import { bannerText, type Boards, cardText, fallbackShareUrl, gameLink, STORY_IMAGE, storyText, withTimeout } from './challenge.ts';
 import { tg } from './env.ts';
 
 interface Store { get<T>(k: string): T | null; set(k: string, v: unknown): void }
@@ -38,9 +38,22 @@ export function makeSocial(store: Store) {
       if (t.dataset.t === 'group') t.hidden = !b.group;
     });
     const lines = box.querySelector('.lines')!;
-    if (tab === 'friends' && !hasOthers(b)) lines.textContent = 'No friends yet. Challenge someone!';
-    else if (tab === 'group' && !b.group!.some(r => !r.me)) lines.textContent = 'Nobody else in this group has played today. Challenge them!';
-    else lines.textContent = boardLines(tab === 'group' ? b.group! : tab === 'friends' ? b.friends : b.world).join('\n') || 'No scores yet today.';
+    const empty = (t: string) => { lines.replaceChildren(Object.assign(document.createElement('div'), { className: 'empty', textContent: t })); };
+    if (tab === 'friends' && !hasOthers(b)) empty('No friends yet. Challenge someone!');
+    else if (tab === 'group' && !b.group!.some(r => !r.me)) empty('Nobody else in this group has played today. Challenge them!');
+    else {
+      const rows = tab === 'group' ? b.group! : tab === 'friends' ? b.friends : b.world;
+      if (!rows.length) empty('No scores yet today.');
+      else lines.replaceChildren(...rows.map((r, i) => {
+        const row = document.createElement('div');
+        row.className = r.me ? 'r me' : 'r';
+        const rank = document.createElement('i'); rank.textContent = `${i + 1}`;
+        const name = document.createElement('span'); name.textContent = r.me ? 'You' : r.name;
+        const score = document.createElement('b'); score.textContent = `${r.floor}`;
+        row.append(rank, name, score);
+        return row;
+      }));
+    }
   }
   for (const where of ['m', 'r'] as const) {
     el(`${where}-board`).querySelectorAll<HTMLButtonElement>('.tab').forEach(t => {

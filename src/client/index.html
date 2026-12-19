@@ -13,35 +13,50 @@ html,body{margin:0;height:100%;background:var(--fondo);color:var(--papel);font-f
 #c{position:fixed;inset:0;width:100%;height:100%;display:block}
 #hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + 24px) 16px 0;text-align:center;pointer-events:none;font-variant-numeric:tabular-nums}
 #h-sc{font-size:64px;font-weight:800;line-height:1;text-shadow:0 4px 18px rgba(0,0,0,.35)}
-#h-st{margin-top:6px;font-size:14px;font-weight:800;letter-spacing:.12em;color:var(--menta);min-height:1.2em}
+#h-st{margin-top:6px;font-size:17px;font-weight:800;letter-spacing:.12em;color:var(--menta);min-height:1.2em}
 #ms{position:fixed;left:0;right:0;bottom:0;padding:6px 16px calc(env(safe-area-inset-bottom,0px) + 6px);font:10px var(--mono);opacity:.75;display:flex;flex-wrap:wrap;gap:4px 12px;pointer-events:none;background:rgba(0,0,0,.45)}
-.ov{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 16px;text-align:center;background:rgba(30,16,20,.78)}
-.ov h1{margin:0;font-size:46px;font-weight:800;line-height:1.05;letter-spacing:.02em}
-.ov p{margin:0;max-width:34ch;line-height:1.5;font-size:14px}
-.ov .big{font-size:52px;font-weight:800}
-.hint{font-size:13px;font-weight:700;letter-spacing:.08em;opacity:.75;text-transform:uppercase}
+.ov{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px 16px;text-align:center;background:linear-gradient(180deg,rgba(34,18,30,.96) 0%,rgba(20,10,24,.97) 100%);overflow-y:auto}
+.ov h1{margin:0;font-size:54px;font-weight:900;line-height:1;letter-spacing:.02em;text-shadow:0 4px 0 #7A2E6B,0 0 24px rgba(255,107,200,.35)}
+.ov p{margin:0;max-width:34ch;line-height:1.45;font-size:16px;font-weight:700}
+.ov .big{font-size:60px;font-weight:900;line-height:1;text-shadow:0 4px 0 #7A2E6B}
+.hint{font-size:17px;font-weight:800;line-height:1.4;max-width:26ch}
+.hint b{color:var(--menta)}
 .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
-button{font-family:var(--sans);font-size:16px;font-weight:800;letter-spacing:.04em;background:var(--verde);color:#10261A;border:0;border-radius:12px;padding:14px 24px;cursor:pointer;min-width:132px;box-shadow:0 4px 0 rgba(0,0,0,.25)}
-button.alt{background:transparent;color:var(--papel);box-shadow:none;outline:1px solid rgba(255,255,255,.35)}
+button{font-family:var(--sans);font-size:17px;font-weight:900;letter-spacing:.04em;background:var(--verde);color:#10261A;border:0;border-radius:12px;padding:14px 24px;cursor:pointer;min-width:132px;box-shadow:0 4px 0 rgba(0,0,0,.25)}
+button.alt{background:rgba(255,255,255,.08);color:var(--papel);box-shadow:none;outline:2px solid rgba(255,255,255,.7)}
 button:disabled{opacity:.35}
 button:focus-visible{outline:2px solid var(--menta);outline-offset:3px}
 #selftest pre{text-align:left;font:11px/1.6 var(--mono);max-width:100%;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
 [hidden]{display:none!important}
-.links{display:flex;gap:18px;justify-content:center;font-size:12px;opacity:.65;margin-top:8px}
+.links{display:flex;gap:20px;justify-content:center;font-size:15px;font-weight:800;opacity:.85;margin-top:6px}
 .links a{color:var(--papel)}
-#m-daily{color:var(--menta);font-weight:700}
+#m-daily{color:var(--menta);font-weight:900;font-size:17px}
 #m-banner{color:var(--oro);font-weight:800}
 #b-daily.hot{box-shadow:0 0 0 3px var(--oro)}
-.board{width:min(320px,100%)}
+.board{width:min(330px,100%)}
 .tabs{display:flex;gap:6px;justify-content:center}
-button.tab{min-width:0;padding:6px 14px;font-size:12px;background:transparent;color:var(--papel);box-shadow:none;outline:1px solid rgba(255,255,255,.35)}
+button.tab{min-width:0;padding:7px 18px;font-size:15px;background:rgba(255,255,255,.08);color:var(--papel);box-shadow:none;outline:2px solid rgba(255,255,255,.5)}
 button.tab.on{background:var(--papel);color:var(--fondo)}
-.board pre{margin:8px 0 0;font:12px/1.6 var(--mono);text-align:left;display:inline-block;white-space:pre;max-height:28vh;overflow-y:auto;touch-action:pan-y}
-#r-story{font-size:13px;color:var(--papel);opacity:.8}
-#r-channel{display:block;margin-top:14px;font-size:13px;color:var(--menta)}
+.board .lines{margin:10px 0 0;background:rgba(255,255,255,.07);border:2px solid rgba(255,255,255,.25);border-radius:16px;padding:4px 0;text-align:left;max-height:30vh;overflow-y:auto;touch-action:pan-y}
+.lines .empty{padding:10px 14px;font-size:15px;font-weight:800;text-align:center}
+.lines .r{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:16px;font-weight:800}
+.lines .r+.r{border-top:1px solid rgba(255,255,255,.14)}
+.lines .r i{font-style:normal;min-width:1.6em;color:var(--menta);font-weight:900}
+.lines .r span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lines .r b{font-size:19px;font-weight:900;font-variant-numeric:tabular-nums}
+.lines .r.me{background:rgba(95,240,200,.16)}
+.lines .r.me span,.lines .r.me i{color:var(--menta)}
+#r-story{font-size:16px;font-weight:800;color:var(--papel)}
+#r-channel{display:block;margin-top:4px;font-size:15px;font-weight:800;color:var(--menta)}
+#r-mode{font-size:15px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;opacity:.8}
+#r-best{white-space:pre-line;font-size:17px;font-weight:900}
+.stats{display:flex;gap:8px;justify-content:center}
+.stats div{min-width:96px;padding:8px 10px 6px;background:rgba(255,255,255,.07);border:2px solid rgba(255,255,255,.25);border-radius:14px}
+.stats b{display:block;font-size:28px;font-weight:900;line-height:1.05;color:var(--menta)}
+.stats span{font-size:13px;font-weight:800}
 #tut{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 120px) 16px calc(env(safe-area-inset-bottom,0px) + 40px);text-align:center;pointer-events:none}
 #tut .tag{font-size:26px;font-weight:900;letter-spacing:.08em;opacity:1}
-#tut-cap{margin:0 0 auto;padding-top:12px;max-width:28ch;font-size:18px;font-weight:800;line-height:1.35;min-height:3em;text-shadow:0 2px 12px rgba(0,0,0,.8)}
+#tut-cap{margin:12px 0 auto;padding:10px 16px;max-width:28ch;font-size:19px;font-weight:800;line-height:1.35;min-height:3em;background:rgba(20,10,24,.82);border-radius:14px}
 #tut-finger{width:64px;height:64px;border-radius:50%;border:2px dashed rgba(255,255,255,.55);display:grid;place-items:center;transition:transform .15s,border-color .15s;opacity:.85}
 #tut-finger i{width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.35);transition:transform .15s,background .15s}
 #tut-finger.press{transform:scale(.88);border-color:var(--menta)}
@@ -61,12 +76,12 @@ button.tab.on{background:var(--papel);color:var(--fondo)}
 
 <div id="menu" class="ov">
   <h1>SLICE<br>STACK</h1>
-  <p class="hint">Tap to drop · stack as high as you can</p>
+  <p class="hint">Tap to drop the block.<br><b>Stack as high as you can.</b></p>
   <p id="m-banner" hidden></p>
   <div class="row"><button id="b-daily" type="button">Daily</button><button id="b-practice" type="button">Practice</button></div>
   <p id="m-daily"></p>
   <p id="m-note"></p>
-  <div id="m-board" class="board" hidden><div class="tabs"><button type="button" class="tab" data-t="group" hidden>Group</button><button type="button" class="tab" data-t="friends">Friends</button><button type="button" class="tab" data-t="world">World</button></div><pre class="lines"></pre></div>
+  <div id="m-board" class="board" hidden><div class="tabs"><button type="button" class="tab" data-t="group" hidden>Group</button><button type="button" class="tab" data-t="friends">Friends</button><button type="button" class="tab" data-t="world">World</button></div><div class="lines"></div></div>
   <p class="links"><a id="l-sound" href="#">Sound: on</a><a id="l-alerts" href="#" hidden>Alerts: on</a><a id="l-privacy" href="privacy.html">Privacy</a></p>
 </div>
 
@@ -83,12 +98,12 @@ button.tab.on{background:var(--papel);color:var(--fondo)}
 <div id="result" class="ov" hidden>
   <p id="r-mode"></p>
   <div class="big" id="r-floor"></div>
-  <p id="r-line"></p>
+  <div id="r-line" class="stats"></div>
   <p id="r-best"></p>
   <div class="row"><button id="b-again" type="button">Play again</button><button id="b-challenge" type="button" hidden>Challenge friends</button><button id="b-menu" type="button" class="alt">Menu</button></div>
   <a id="r-story" href="#" hidden>Share to story</a>
   <a id="r-channel" href="https://t.me/ronda32g">Join our channel: daily challenge &amp; top scores</a>
-  <div id="r-board" class="board" hidden><div class="tabs"><button type="button" class="tab" data-t="group" hidden>Group</button><button type="button" class="tab" data-t="friends">Friends</button><button type="button" class="tab" data-t="world">World</button></div><pre class="lines"></pre></div>
+  <div id="r-board" class="board" hidden><div class="tabs"><button type="button" class="tab" data-t="group" hidden>Group</button><button type="button" class="tab" data-t="friends">Friends</button><button type="button" class="tab" data-t="world">World</button></div><div class="lines"></div></div>
 </div>
 
 <div id="selftest" class="ov" hidden><h1>Self-test</h1><pre id="st-out"></pre><button id="b-st-close" type="button">Close</button></div>
